@@ -2,6 +2,13 @@
 
 All changes are logged here, newest first.
 
+## v0.2.0 — 2026-11-27
+### Changed
+- LLM: Qwen3 14B → **Gemma 3 12B** (`gemma3:12b`, new default in `story.py`) — avoids stray Chinese output
+- Image model: Qwen-Image-Edit → **FLUX.2 [dev]** for both character sheets and panels (multi-reference, quantized + CPU offload on 16 GB)
+- Removed Qwen-Image-Edit, FLUX.1-dev and FLUX.1 Kontext from the plan
+- README: VRAM note (LLM unloaded before image stage) and license note (FLUX.2 [dev] non-commercial)
+
 ## v0.1.1 — 2026-11-09
 ### Changed
 - README: project is now explicitly **local only** (no cloud servers / paid APIs); removed the API LLM option

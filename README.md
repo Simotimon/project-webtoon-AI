@@ -45,16 +45,16 @@ outputs/episode_01.png
 
 | Stage | Model | Why |
 |---|---|---|
-| Story → Panels | **Qwen3** (local, 8B–14B, quantized, via Ollama/LM Studio) | Outputs structured JSON per panel; handles Korean scripts well |
-| Character sheets | **FLUX.1-dev** (+ optional character LoRA) | Strong base illustration quality; already familiar setup |
-| Panel generation (main) | **Qwen-Image-Edit** (latest multi-image version, FP8/GGUF) | Takes multiple reference images → keeps the same character across panels. Fits 16 GB with quantization |
-| Panel generation (alt) | **FLUX.1 Kontext [dev]** | Single-reference editing; fallback / A/B comparison |
-| Upgrade option | **FLUX.2 [dev]** | Native multi-reference, higher quality, but heavy — needs FP8 + CPU offload on 16 GB |
+| Story → Panels | **Gemma 3 12B** (Google, via Ollama `gemma3:12b`) | Good Korean, stays in the input language, reliable JSON, fits 16 GB comfortably |
+| Character sheets | **FLUX.2 [dev]** (+ optional character LoRA) | Same model as panels → one style across sheets and panels |
+| Panel generation | **FLUX.2 [dev]** (FP8/GGUF quantized + CPU offload) | Native multi-reference input → keeps the same characters across panels, incl. 2-character panels. Top-tier image quality |
 | Lettering | none (Pillow) | Diffusion models are unreliable at Korean text, so bubbles and text are drawn in code |
 
 Optional: train a per-character **LoRA** (e.g. with ai-toolkit) once a main character is locked in, for the strongest consistency over many episodes.
 
-> Licenses: FLUX.1-dev / FLUX.2-dev are non-commercial by default. Qwen-Image-Edit is Apache 2.0. Check before publishing for money.
+> VRAM: Gemma 3 and FLUX.2 cannot sit in 16 GB together — the LLM is unloaded before image generation.
+>
+> License: FLUX.2 [dev] is **non-commercial** by default. Gemma 3 allows commercial use under the Gemma Terms of Use.
 
 ## Planned layout
 
@@ -77,7 +77,7 @@ project-webtoon-AI/
 
 ### [1] Novel → panels
 
-Run a local LLM with an OpenAI-compatible API (e.g. Ollama: `ollama pull qwen3:14b`), then:
+Run a local LLM with an OpenAI-compatible API (e.g. Ollama: `ollama pull gemma3:12b`), then:
 
 ```bash
 set PYTHONPATH=src

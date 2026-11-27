@@ -11,7 +11,7 @@ panel to use your own prompt instead (manual prompt mode).
 
 Usage:
     python -m webtoon_ai.story novel.txt -o outputs/ep01/panels.json
-    python -m webtoon_ai.story novel.txt --model qwen3:14b --base-url http://localhost:11434/v1
+    python -m webtoon_ai.story novel.txt --model gemma3:12b --base-url http://localhost:11434/v1
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Callable
 
 DEFAULT_BASE_URL = "http://localhost:11434/v1"  # Ollama
-DEFAULT_MODEL = "qwen3:14b"
+DEFAULT_MODEL = "gemma3:12b"
 DEFAULT_STYLE = "korean webtoon style, clean line art, cel shading, vivid colors"
 CHUNK_CHARS = 3000  # novel text per LLM call
 
