@@ -10,10 +10,11 @@ A local AI pipeline that turns **novel text** into a vertical-scroll webtoon epi
 
 You paste in a novel chapter. You do **not** write image prompts.
 
-1. An LLM reads the novel, finds the characters, and adapts the text into panels (shot type, action, emotion, narration, dialogue).
-2. Image prompts are built automatically from each panel + a fixed character appearance sheet, so a character is described the same way in every panel.
-3. You can review/edit the panel JSON before rendering.
+1. An LLM reads the novel chunk by chunk, finds the characters and places, and adapts the text into panels (shot type, action, emotion, narration, dialogue).
+2. Characters and places are stored once in **series sheets** (`characters/characters.json`, `characters/locations.json`). Image prompts are built from those sheets in code, so a character or a place is described the same way in every panel — and in every episode.
+3. You can review/edit the panel JSON and the sheets before rendering.
 4. **Manual prompt mode:** set `prompt_override` on any panel to use your own prompt for just that panel.
+5. Progress is saved after every chunk. If a run stops, run the same command again to resume.
 
 ## Pipeline
 
@@ -22,9 +23,9 @@ novel.txt
    │
    ▼
 [1] Novel → Panels      LLM adapts the text into panels       ✅ story.py
-   │                    (shot, characters, action, narration, dialogue)
-   │                    + characters/characters.json (appearance sheet)
-   │                    → review / edit panels.json here
+   │                    (shot, characters, location, action, narration, dialogue)
+   │                    + characters.json / locations.json (series sheets)
+   │                    → review / edit here; LLM is unloaded from VRAM
    ▼
 [2] Character Sheets    one reference sheet per character
    │
@@ -61,33 +62,49 @@ Optional: train a per-character **LoRA** (e.g. with ai-toolkit) once a main char
 ```
 project-webtoon-AI/
 ├── src/webtoon_ai/
-│   ├── story.py        # [1] script → panel JSON
+│   ├── story.py        # [1] novel → panel JSON
 │   ├── characters.py   # [2] character reference sheets
 │   ├── panels.py       # [3] panel image generation
 │   ├── lettering.py    # [4] speech bubbles / text
 │   └── stitch.py       # [5] vertical strip export
-├── characters/         # reference images per character
+├── characters/         # series sheets + reference images
 ├── outputs/            # generated episodes
+├── tests/              # offline tests (fake LLM)
 ├── docs/
+├── pyproject.toml
 ├── requirements.txt
 └── PATCH_NOTES.md
 ```
 
 ## Usage
 
-### [1] Novel → panels
+### Setup (once)
 
-Run a local LLM with an OpenAI-compatible API (e.g. Ollama: `ollama pull gemma3:12b`), then:
+```powershell
+# 1. Install Ollama (https://ollama.com), then:
+ollama pull gemma3:12b
 
-```bash
-set PYTHONPATH=src
-python -m webtoon_ai.story novel.txt -o outputs/ep01/panels.json
+# 2. In the project folder:
+python -m venv .venv
+.venv\Scripts\activate
+pip install -e .
 ```
 
-- `characters/characters.json` is created on the first run. Fix the appearances there — they are reused for every episode.
-- Edited panel fields in `panels.json`? Rebuild prompts:
-  `python -m webtoon_ai.story outputs/ep01/panels.json --rebuild`
-- Options: `--model`, `--base-url` (LM Studio: `http://localhost:1234/v1`), `--style`.
+### [1] Novel → panels
+
+```powershell
+webtoon-story novel.txt -o outputs/ep01/panels.json
+```
+
+- Novel files can be UTF-8 or Korean ANSI (CP949). Any length — it is split into chunks automatically.
+- First run creates `characters/characters.json` and `characters/locations.json`. Fix appearances/places there; they are reused for every episode.
+- Stopped halfway (error, Ctrl+C)? Run the **same command** again → resumes from the failed chunk.
+- An existing finished `panels.json` is never overwritten by accident. Use `--fresh` to regenerate it.
+- After editing panels or sheets, rebuild prompts:
+  `webtoon-story outputs/ep01/panels.json --rebuild`
+- The Gemma model is unloaded from VRAM when the run ends (`--keep-loaded` to skip).
+- Options: `--model`, `--ctx` (context size, default 8192), `--chunk-chars` (default 2500), `--style`,
+  `--backend openai --base-url http://localhost:1234/v1` for LM Studio.
 
 Panel format:
 
@@ -96,14 +113,23 @@ Panel format:
   "id": 3,
   "shot": "close-up",
   "characters": ["minsu"],
-  "scene": "rainy school rooftop at dusk",
+  "location": "school rooftop",
+  "time_light": "dusk, light rain",
   "action": "turns around quickly",
   "emotion": "shocked",
   "narration": "",
   "dialogue": [{"speaker": "minsu", "text": "뭐라고?"}],
-  "prompt": "(auto-built)",
+  "prompt": "Korean webtoon style, ... A close-up shot. Character 1 (reference image 1): 20-year-old man, short black hair, school uniform. Turns around quickly. Expression and mood: shocked. Setting: school rooftop, rusty railings and a water tank; dusk, light rain. Clean artwork without any lettering or speech bubbles.",
   "prompt_override": null
 }
+```
+
+`characters` is also the order of reference images for the image stage (Character 1 = reference image 1).
+
+### Tests
+
+```powershell
+python -m unittest discover tests
 ```
 
 ## Patch notes

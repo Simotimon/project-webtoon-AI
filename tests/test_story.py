@@ -1,0 +1,175 @@
+"""Offline tests for story.py - a fake LLM stands in for Ollama.
+
+Run:  python -m unittest discover tests
+"""
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from webtoon_ai import story  # noqa: E402
+
+
+def reply(new_characters=(), panels=()):
+    return json.dumps({"new_characters": list(new_characters), "panels": list(panels)},
+                      ensure_ascii=False)
+
+
+MINSU = {"id": "minsu", "name": "민수", "aliases": ["김민수"],
+         "appearance": "20-year-old man, short black hair, school uniform"}
+JIWOO = {"id": "jiwoo", "name": "지우", "appearance": "20-year-old woman, long brown hair"}
+
+
+class ChunkTests(unittest.TestCase):
+    def test_no_blank_lines_and_long_paragraph(self):
+        text = "\n".join(["민수는 걸었다. " * 50] * 10)          # single newlines only
+        text += "\n" + "가" * 6000                              # no sentence end at all
+        chunks = story.chunk_text(text, 1000)
+        self.assertTrue(all(len(c) <= 1000 for c in chunks))
+        self.assertEqual(sum(c.count("가") for c in chunks), 6000)
+
+    def test_dialogue_quote_sentence_split(self):
+        text = '"뭐라고?" 민수가 물었다. ' * 200
+        self.assertTrue(all(len(c) <= 500 for c in story.chunk_text(text, 500)))
+
+
+class EncodingTests(unittest.TestCase):
+    def test_utf8_bom_and_cp949(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b = Path(d, "a.txt"), Path(d, "b.txt")
+            a.write_bytes("﻿비가 내렸다.\r\n".encode("utf-8"))
+            b.write_bytes("비가 내렸다.".encode("cp949"))
+            self.assertEqual(story.read_text_file(a), "비가 내렸다.\n")
+            self.assertEqual(story.read_text_file(b), "비가 내렸다.")
+
+
+class PanelTests(unittest.TestCase):
+    def run_novel(self, replies, **kw):
+        it = iter(replies)
+        return story.novel_to_panels("x" * 10, lambda s, u: next(it), log=lambda *a: None, **kw)
+
+    def test_characters_names_aliases_locations(self):
+        data = self.run_novel([reply(
+            new_characters=[MINSU, JIWOO],
+            panels=[
+                {"shot": "Close Up", "characters": ["김민수", "ghost"],      # alias + unknown
+                 "location": "School Rooftop", "location_detail": "rusty railings, water tank",
+                 "time_light": "dusk, light rain", "action": "turns around", "emotion": "shocked",
+                 "narration": "비가 내렸다.", "dialogue": [{"speaker": "민수", "text": "뭐라고?"}]},
+                {"shot": "wide", "characters": ["jiwoo", "minsu"],
+                 "location": "school rooftop", "location_detail": "a DIFFERENT description",
+                 "time_light": "night", "action": "they face each other", "dialogue": []},
+            ])])
+        p1, p2 = data["panels"]
+        self.assertEqual(p1["shot"], "close-up")
+        self.assertEqual(p1["characters"], ["minsu"])
+        self.assertEqual(p1["dialogue"][0]["speaker"], "minsu")
+        self.assertEqual(p1["location"], p2["location"])
+        self.assertIn("rusty railings", p2["prompt"])            # first description is kept
+        self.assertNotIn("DIFFERENT", p2["prompt"])
+        self.assertIn("Character 1 (reference image 1): 20-year-old woman", p2["prompt"])
+        self.assertIn("Character 2 (reference image 2): 20-year-old man", p2["prompt"])
+
+    def test_new_character_in_later_chunk(self):
+        text = "가. " * 400
+        replies = iter([
+            reply([MINSU], [{"characters": ["minsu"], "action": "walks"}]),
+            reply([JIWOO], [{"characters": ["jiwoo", "minsu"], "action": "meet"}]),
+            reply([], [{"characters": ["jiwoo"], "action": "leaves"}]),
+        ])
+        data = story.novel_to_panels(text, lambda s, u: next(replies), chunk_chars=500,
+                                     log=lambda *a: None)
+        self.assertEqual([c["id"] for c in data["characters"]], ["minsu", "jiwoo"])
+        self.assertEqual(data["panels"][1]["characters"], ["jiwoo", "minsu"])
+
+    def test_known_character_not_duplicated_and_id_collision(self):
+        data = self.run_novel([reply(
+            new_characters=[{"id": "m", "name": "김민수", "appearance": "x"},          # alias of known
+                            {"id": "minsu", "name": "박민수", "appearance": "other man"}],  # id clash
+            panels=[{"characters": ["m"], "action": "a"}])],
+            characters=[MINSU])
+        ids = [c["id"] for c in data["characters"]]
+        self.assertEqual(ids, ["minsu", "minsu2"])
+        self.assertEqual(data["panels"][0]["characters"], ["minsu"])
+
+    def test_long_dialogue_is_split_not_dropped(self):
+        lines = [{"speaker": "minsu" if i % 2 else "jiwoo", "text": f"line {i}"} for i in range(5)]
+        data = self.run_novel([reply([MINSU, JIWOO], [{"characters": ["minsu", "jiwoo"],
+                                                        "narration": "N", "dialogue": lines}])])
+        got = [d["text"] for p in data["panels"] for d in p["dialogue"]]
+        self.assertEqual(got, [f"line {i}" for i in range(5)])
+        self.assertEqual(len(data["panels"]), 3)
+        self.assertEqual(data["panels"][1]["narration"], "")
+        self.assertEqual([p["id"] for p in data["panels"]], [1, 2, 3])
+
+    def test_bad_json_retry_and_override(self):
+        data = self.run_novel(["sorry, here you go: {broken", "```json\n" + reply(
+            [MINSU], [{"characters": ["minsu"], "action": "sits"}]) + "\n```"])
+        p = data["panels"][0]
+        self.assertEqual(story.final_prompt(p), p["prompt"])
+        p["prompt_override"] = "my own prompt"
+        self.assertEqual(story.final_prompt(p), "my own prompt")
+
+
+class CliTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = Path(self.tmp.name)
+        self.novel, self.out = d / "novel.txt", d / "ep01" / "panels.json"
+        self.chars, self.locs = d / "characters.json", d / "locations.json"
+        self.novel.write_text("민수는 걸었다. " * 300, encoding="utf-8")
+        self._orig = story.make_ollama_llm, story.unload_ollama
+        story.unload_ollama = lambda *a: None
+
+    def tearDown(self):
+        story.make_ollama_llm, story.unload_ollama = self._orig
+        self.tmp.cleanup()
+
+    def cli(self, *extra):
+        return story.main([str(self.novel), "-o", str(self.out), "--characters", str(self.chars),
+                           "--locations", str(self.locs), "--chunk-chars", "1000", *extra])
+
+    def test_resume_after_failure_and_refuse_overwrite(self):
+        calls = {"n": 0}
+
+        def flaky(system, user):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise story.LLMError("server died")
+            return reply([MINSU], [{"characters": ["minsu"], "action": f"step {calls['n']}"}])
+
+        story.make_ollama_llm = lambda *a, **k: flaky
+        self.assertEqual(self.cli(), 1)                          # dies in chunk 2
+        saved = json.loads(self.out.read_text(encoding="utf-8"))
+        self.assertEqual(saved["progress"]["chunks_done"], 1)
+        self.assertTrue(self.chars.exists())
+
+        self.assertEqual(self.cli(), 0)                          # resumes
+        done = json.loads(self.out.read_text(encoding="utf-8"))
+        total = done["progress"]["chunks_total"]
+        self.assertEqual(done["progress"]["chunks_done"], total)
+        self.assertEqual(len(done["panels"]), total)
+        self.assertEqual(len(done["characters"]), 1)
+
+        self.assertEqual(self.cli(), 1)                          # finished file is protected
+        self.assertEqual(self.cli("--fresh"), 0)
+
+    def test_rebuild_uses_edited_sheet(self):
+        story.make_ollama_llm = lambda *a, **k: (
+            lambda s, u: reply([MINSU], [{"characters": ["minsu"], "action": "a"}]))
+        self.assertEqual(self.cli(), 0)
+        sheet = json.loads(self.chars.read_text(encoding="utf-8"))
+        sheet[0]["appearance"] = "silver hair, red scarf"
+        self.chars.write_text(json.dumps(sheet, ensure_ascii=False), encoding="utf-8")
+        story.main([str(self.out), "--rebuild", "--characters", str(self.chars),
+                    "--locations", str(self.locs)])
+        data = json.loads(self.out.read_text(encoding="utf-8"))
+        self.assertIn("silver hair", data["panels"][0]["prompt"])
+
+
+if __name__ == "__main__":
+    unittest.main()

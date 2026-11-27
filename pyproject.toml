@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "webtoon-ai"
+version = "0.3.0"
+description = "Local novel-to-webtoon pipeline (Gemma 3 + FLUX.2)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []  # stage [1] uses only the standard library
+
+[project.optional-dependencies]
+image = ["diffusers", "transformers", "accelerate", "safetensors", "huggingface_hub", "Pillow"]
+
+[project.scripts]
+webtoon-story = "webtoon_ai.story:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

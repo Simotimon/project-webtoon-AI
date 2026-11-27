@@ -9,3 +9,6 @@ models/
 *.gguf
 outputs/*
 !outputs/.gitkeep
+*.egg-info/
+*.tmp
+build/

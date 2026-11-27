@@ -2,6 +2,32 @@
 
 All changes are logged here, newest first.
 
+## v0.3.0 — 2026-11-27
+Code review of `story.py` — bug fixes and robustness.
+### Fixed
+- Characters who first appear late in the novel were missing — character detection now runs on **every chunk**, not just the first ~6,000 chars
+- Novels without blank lines between paragraphs became one giant chunk (context overflow) — now split on single newlines, then at sentence ends, then hard-cut
+- Dialogue beyond 2 lines per panel was **silently dropped** — extra lines now go into follow-up panels (close-up on the speaker)
+- Panels referring to a character by name or alias (e.g. "김민수") instead of id lost that character — names/aliases now resolve to ids
+- Duplicate character ids from the LLM no longer overwrite each other (`minsu`, `minsu2`)
+- Windows Notepad files with a BOM or Korean ANSI (CP949) encoding now load correctly
+- Ollama's small default context window could truncate chunks silently — context set explicitly (`--ctx`, default 8192)
+### Added
+- **Resume:** progress saved after every chunk (atomic writes); re-run the same command to continue after a crash / Ctrl+C
+- Finished `panels.json` is protected from accidental overwrite (`--fresh` to regenerate)
+- **Location sheet** (`characters/locations.json`): each place keeps its first description → consistent backgrounds
+- Gemma unloaded from VRAM at the end of the run (frees the GPU for FLUX.2; `--keep-loaded` to skip)
+- Native Ollama API with forced JSON output (default); `--backend openai` for LM Studio / llama.cpp
+- Clear error messages: Ollama not running, model not pulled (`ollama pull ...` hint)
+- `pyproject.toml` → `pip install -e .` and the `webtoon-story` command
+- Offline unit tests (`tests/test_story.py`, 10 tests, fake LLM)
+### Changed
+- Image prompts are now natural-language sentences (FLUX.2 follows them better than tag lists) and number characters by reference image
+- One LLM call per chunk (characters + panels together) instead of a separate character pass
+- `--rebuild` now also applies edits made to the series sheets
+- Chunk size 3,000 → 2,500 chars
+- Prompt explicitly forbids Chinese output
+
 ## v0.2.0 — 2026-11-27
 ### Changed
 - LLM: Qwen3 14B → **Gemma 3 12B** (`gemma3:12b`, new default in `story.py`) — avoids stray Chinese output

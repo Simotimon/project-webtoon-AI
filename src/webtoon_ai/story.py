@@ -1,209 +1,402 @@
 """[1] Novel text -> panel list (JSON).
 
-Feed in raw novel / story text. A local LLM running on your own PC
-(Ollama, LM Studio, llama.cpp ... any OpenAI-compatible local server) adapts it into webtoon panels:
-shot type, characters, action, emotion, narration, dialogue.
+Feed in raw novel text. A local LLM running on your own PC (Ollama by
+default, or LM Studio / llama.cpp via an OpenAI-compatible endpoint) adapts it
+into webtoon panels: shot type, characters, location, action, emotion,
+narration, dialogue.
 
-The image prompt for each panel is built in code from those fields plus the
-fixed character appearance sheet, so every panel describes a character the
-same way. Edit the JSON before rendering, or set "prompt_override" on any
-panel to use your own prompt instead (manual prompt mode).
+Consistency is enforced in code, not left to the LLM:
+  * characters/characters.json  - one fixed appearance per character
+  * characters/locations.json   - one fixed description per place
+Image prompts are composed from those sheets, so a character or a place is
+described the same way in every panel. panel["characters"] is also the order
+of reference images for the image stage (reference image 1, 2, ...).
+
+The output is saved after every chunk. If the run stops (crash, LLM error,
+Ctrl+C), run the same command again and it resumes where it stopped.
 
 Usage:
-    python -m webtoon_ai.story novel.txt -o outputs/ep01/panels.json
-    python -m webtoon_ai.story novel.txt --model gemma3:12b --base-url http://localhost:11434/v1
+    webtoon-story novel.txt -o outputs/ep01/panels.json
+    webtoon-story outputs/ep01/panels.json --rebuild     # after editing
+    webtoon-story novel.txt --backend openai --base-url http://localhost:1234/v1 --model <name>
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import re
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Callable
 
-DEFAULT_BASE_URL = "http://localhost:11434/v1"  # Ollama
 DEFAULT_MODEL = "gemma3:12b"
-DEFAULT_STYLE = "korean webtoon style, clean line art, cel shading, vivid colors"
-CHUNK_CHARS = 3000  # novel text per LLM call
+DEFAULT_OLLAMA_URL = "http://localhost:11434"
+DEFAULT_OPENAI_URL = "http://localhost:1234/v1"  # LM Studio
+DEFAULT_CTX = 8192          # Ollama context window (its own default is too small)
+DEFAULT_STYLE = "Korean webtoon style, clean line art, cel shading, vivid colors"
+CHUNK_CHARS = 2500          # novel characters per LLM call
+MAX_LINES_PER_PANEL = 2
 
 SHOT_TYPES = ["extreme close-up", "close-up", "medium", "full body", "wide", "establishing"]
+_SHOT_KEYS = {re.sub(r"[\s_-]", "", s): s for s in SHOT_TYPES}
 
 LLMFn = Callable[[str, str], str]  # (system, user) -> reply text
 
 
+class LLMError(RuntimeError):
+    """The local LLM server could not be reached or returned an error."""
+
+
 # --------------------------------------------------------------------------- LLM
 
+def _post(url: str, payload: dict, timeout: float = 900) -> dict:
+    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:300]
+        hint = ""
+        if e.code == 404 and "not found" in detail:
+            hint = f"  -> run: ollama pull {payload.get('model', '')}"
+        raise LLMError(f"HTTP {e.code} from {url}: {detail}{hint}") from e
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        reason = getattr(e, "reason", e)
+        raise LLMError(f"cannot reach {url} - is Ollama / LM Studio running? ({reason})") from e
+
+
+def make_ollama_llm(base_url: str, model: str, temperature: float = 0.4,
+                    num_ctx: int = DEFAULT_CTX) -> LLMFn:
+    """Ollama native API: lets us set the context size and force JSON output."""
+    url = base_url.rstrip("/") + "/api/chat"
+
+    def call(system: str, user: str) -> str:
+        data = _post(url, {
+            "model": model,
+            "stream": False,
+            "format": "json",
+            "options": {"temperature": temperature, "num_ctx": num_ctx},
+            "messages": [{"role": "system", "content": system},
+                         {"role": "user", "content": user}],
+        })
+        return data["message"]["content"]
+
+    return call
+
+
 def make_openai_llm(base_url: str, model: str, temperature: float = 0.4) -> LLMFn:
-    """Return a function that calls an OpenAI-compatible /chat/completions endpoint."""
+    """Any OpenAI-compatible local server (LM Studio, llama.cpp server, ...)."""
     url = base_url.rstrip("/") + "/chat/completions"
 
     def call(system: str, user: str) -> str:
-        body = json.dumps({
+        data = _post(url, {
             "model": model,
             "temperature": temperature,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-        }).encode("utf-8")
-        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=600) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+            "messages": [{"role": "system", "content": system},
+                         {"role": "user", "content": user}],
+        })
         return data["choices"][0]["message"]["content"]
 
     return call
 
 
+def unload_ollama(base_url: str, model: str) -> None:
+    """Free the LLM's VRAM so the image models get the whole GPU."""
+    try:
+        _post(base_url.rstrip("/") + "/api/generate", {"model": model, "keep_alive": 0}, timeout=60)
+    except LLMError:
+        pass
+
+
 def parse_json(text: str):
-    """Pull the JSON object/array out of an LLM reply (handles <think> and ``` fences)."""
+    """Pull the JSON value out of an LLM reply (tolerates ``` fences and chatter)."""
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
-    text = re.sub(r"```(?:json)?", "", text)
+    text = re.sub(r"```(?:json)?", "", text).strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
     starts = [i for i in (text.find("{"), text.find("[")) if i != -1]
     if not starts:
         raise ValueError("no JSON found in LLM reply")
-    start = min(starts)
     end = max(text.rfind("}"), text.rfind("]"))
-    return json.loads(text[start:end + 1])
+    return json.loads(text[min(starts):end + 1])
 
 
-def ask_json(llm: LLMFn, system: str, user: str, retries: int = 1):
+def ask_json(llm: LLMFn, system: str, user: str, retries: int = 2):
     last_err = None
     for _ in range(retries + 1):
         try:
             return parse_json(llm(system, user))
         except (ValueError, json.JSONDecodeError) as e:
             last_err = e
-            user += "\n\nYour previous reply was not valid JSON. Reply with JSON only."
+            if "previous reply was not valid JSON" not in user:
+                user += "\n\nYour previous reply was not valid JSON. Reply with one JSON object only."
     raise RuntimeError(f"LLM did not return valid JSON: {last_err}")
 
 
 # ------------------------------------------------------------------------- text
 
+def read_text_file(path: str | Path) -> str:
+    """Read a novel file: UTF-8 (with or without BOM) or Korean Windows CP949."""
+    raw = Path(path).read_bytes()
+    for enc in ("utf-8-sig", "cp949"):
+        try:
+            return raw.decode(enc).replace("\r\n", "\n").replace("\r", "\n")
+        except UnicodeDecodeError:
+            continue
+    raise ValueError(f"{path}: unknown text encoding (save it as UTF-8)")
+
+
+_SENTENCE_END = re.compile(r"(?<=[.!?…。\"'”’])\s+")
+
+
+def _pieces(text: str, size: int):
+    """Paragraphs; paragraphs longer than `size` are cut at sentence ends."""
+    for para in re.split(r"\n+", text):
+        para = para.strip()
+        if not para:
+            continue
+        if len(para) <= size:
+            yield para
+            continue
+        for sent in _SENTENCE_END.split(para):
+            while len(sent) > size:          # no sentence boundary at all
+                yield sent[:size]
+                sent = sent[size:]
+            if sent.strip():
+                yield sent.strip()
+
+
 def chunk_text(text: str, size: int = CHUNK_CHARS) -> list[str]:
-    """Split on paragraph boundaries into chunks of about `size` characters."""
-    paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    """Group paragraphs into chunks of at most `size` characters."""
     chunks, cur = [], ""
-    for p in paras:
-        if cur and len(cur) + len(p) > size:
+    for p in _pieces(text, size):
+        if cur and len(cur) + 1 + len(p) > size:
             chunks.append(cur)
             cur = ""
-        cur = f"{cur}\n\n{p}" if cur else p
+        cur = f"{cur}\n{p}" if cur else p
     if cur:
         chunks.append(cur)
     return chunks
 
 
+# ---------------------------------------------------------------- helpers
+
+def _as_list(v) -> list:
+    if v is None or v == "":
+        return []
+    return v if isinstance(v, list) else [v]
+
+
+def _s(v) -> str:
+    return v.strip() if isinstance(v, str) else ""
+
+
+def _slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9_]+", "_", s.lower()).strip("_")
+
+
+def _unique(items: list) -> list:
+    seen, out = set(), []
+    for x in items:
+        if x not in seen:
+            seen.add(x)
+            out.append(x)
+    return out
+
+
 # ------------------------------------------------------------------- characters
 
-CHAR_SYSTEM = (
-    "You extract characters from a novel for a webtoon adaptation. "
-    "Reply with JSON only: a list of objects "
-    '{"id": short lowercase ascii id, "name": name as written in the text, '
-    '"appearance": concise English visual description (gender, age, hair, eyes, build, outfit)}. '
-    "Only include characters who appear on screen. If the text gives no appearance, "
-    "invent a reasonable, specific one."
-)
+def char_lookup(characters: list[dict]) -> dict[str, str]:
+    """Map id / name / alias (lowercased) -> character id."""
+    lk = {}
+    for c in characters:
+        for key in [c["id"], c.get("name", "")] + _as_list(c.get("aliases")):
+            if isinstance(key, str) and key.strip():
+                lk.setdefault(key.strip().lower(), c["id"])
+    return lk
 
 
-def extract_characters(llm: LLMFn, text: str, known: list[dict]) -> list[dict]:
-    """Find characters in the text; keep existing sheet entries untouched."""
-    known_names = {c["name"] for c in known}
-    found = ask_json(llm, CHAR_SYSTEM, text[:CHUNK_CHARS * 2])
-    merged = list(known)
-    for c in found if isinstance(found, list) else []:
-        if c.get("name") and c["name"] not in known_names and c.get("id"):
-            merged.append({"id": c["id"], "name": c["name"], "appearance": c.get("appearance", "")})
-            known_names.add(c["name"])
-    return merged
+def merge_characters(characters: list[dict], new: list, log=print) -> dict[str, str]:
+    """Append genuinely new characters. Returns extra lookups for this reply
+    (the LLM's own ids -> final ids), so panels can reference them."""
+    extra: dict[str, str] = {}
+    for c in new:
+        if not isinstance(c, dict):
+            continue
+        name = _s(c.get("name"))
+        raw_id = _s(c.get("id"))
+        if not name:
+            continue
+        lookup = char_lookup(characters)
+        aliases = [a.strip() for a in _as_list(c.get("aliases")) if isinstance(a, str) and a.strip()]
+        existing = next((lookup[k.lower()] for k in [name] + aliases if k.lower() in lookup), None)
+        if existing:                         # already known under another key
+            if raw_id:
+                extra[raw_id.lower()] = existing
+            continue
+        ids = {x["id"] for x in characters}
+        base = _slug(raw_id) or f"char{len(characters) + 1}"
+        cid, n = base, 2
+        while cid in ids:
+            cid, n = f"{base}{n}", n + 1
+        appearance = _s(c.get("appearance"))
+        characters.append({"id": cid, "name": name, "aliases": aliases, "appearance": appearance})
+        if raw_id:
+            extra[raw_id.lower()] = cid
+        log(f"  + new character: {name} ({cid})")
+        if not appearance:
+            log(f"    ! no appearance for {name} - fill it in characters.json")
+    return extra
+
+
+# -------------------------------------------------------------------- locations
+
+def merge_location(locations: dict[str, dict], name: str, detail: str) -> str:
+    key = name.strip().lower()
+    if not key:
+        return ""
+    if key not in locations:
+        locations[key] = {"name": name.strip(), "detail": detail.strip()}
+    elif not locations[key].get("detail") and detail.strip():
+        locations[key]["detail"] = detail.strip()
+    return key
 
 
 # ----------------------------------------------------------------------- panels
 
-PANEL_SYSTEM = (
-    "You are a webtoon storyboard artist adapting a novel into vertical-scroll panels. "
-    "Reply with JSON only: a list of panels. Each panel: "
-    '{"shot": one of ' + json.dumps(SHOT_TYPES) + ', '
-    '"characters": list of character ids in the panel, '
-    '"scene": English description of location and lighting, '
-    '"action": English description of what happens / poses, '
-    '"emotion": English facial expression or mood, '
-    '"narration": narration box text in the ORIGINAL language or "", '
-    '"dialogue": list of {"speaker": character id, "text": line in the ORIGINAL language}}. '
-    "Rules: one moment per panel; max 2 dialogue lines per panel; keep dialogue short; "
-    "vary shot types for rhythm; do not skip story beats."
-)
+PANEL_SYSTEM = """You are a webtoon storyboard artist adapting a novel into vertical-scroll webtoon panels.
+
+Reply with ONE JSON object only, no other text:
+{
+  "new_characters": [
+    {"id": "short lowercase ascii id",
+     "name": "name as written in the text",
+     "aliases": ["other names or titles the text uses for this person"],
+     "appearance": "concise English visual description: gender, age, hair, eyes, build, outfit"}
+  ],
+  "panels": [
+    {"shot": one of SHOT_TYPES,
+     "characters": ["ids of the characters visible in this panel"],
+     "location": "short English place name; reuse known location names exactly",
+     "location_detail": "English visual description of the place, only for a NEW location, otherwise \\"\\"",
+     "time_light": "English: time of day, lighting, weather",
+     "action": "English: what happens and the poses",
+     "emotion": "English: facial expressions and mood",
+     "narration": "narration box text in the ORIGINAL language, or \\"\\"",
+     "dialogue": [{"speaker": "character id", "text": "line in the ORIGINAL language"}]}
+  ]
+}
+
+Rules:
+- new_characters: only people who are NOT in the known list and appear on screen. If the text gives no appearance, invent a specific one.
+- One moment per panel. At most 2 dialogue lines per panel; use more panels for longer conversations.
+- Keep every story beat and every line of dialogue. You may shorten long lines, but never drop them.
+- Vary the shot types for rhythm.
+- Descriptions in English. Narration and dialogue in the original language of the novel. Never write Chinese.
+""".replace("SHOT_TYPES", json.dumps(SHOT_TYPES))
 
 
-def split_to_panels(llm: LLMFn, chunk: str, characters: list[dict], prev_tail: str = "") -> list[dict]:
-    cast = "\n".join(f"- {c['id']}: {c['name']}" for c in characters)
-    user = f"Characters (use these ids):\n{cast}\n\n"
-    if prev_tail:
-        user += f"Previous panel for continuity:\n{prev_tail}\n\n"
-    user += f"Novel text:\n{chunk}"
-    panels = ask_json(llm, PANEL_SYSTEM, user)
-    return panels if isinstance(panels, list) else panels.get("panels", [])
+def _panel_summary(panel: dict, data: dict) -> str:
+    by_id = {c["id"]: c for c in data["characters"]}
+    loc = data["locations"].get(panel.get("location", ""), {}).get("name", "")
+    who = ", ".join(by_id[c]["name"] for c in panel.get("characters", []) if c in by_id)
+    last = panel["dialogue"][-1]["text"] if panel.get("dialogue") else ""
+    return f"location: {loc}; characters: {who}; action: {panel.get('action', '')}; last line: {last}"
 
 
-def build_prompt(panel: dict, characters: dict[str, dict], style: str = DEFAULT_STYLE) -> str:
-    """Compose the image prompt in code so character descriptions never drift."""
-    parts = [style, f"{panel.get('shot', 'medium')} shot"]
-    for cid in panel.get("characters", []):
-        c = characters.get(cid)
-        if c:
-            parts.append(f"{c['name']} ({c['appearance']})")
-    for key in ("action", "emotion", "scene"):
-        if panel.get(key):
-            parts.append(panel[key])
-    parts.append("no text, no speech bubbles")
-    return ", ".join(parts)
+def build_user_message(data: dict, chunk: str) -> str:
+    lines = ["Known characters (use these ids):"]
+    for c in data["characters"]:
+        alias = f" (also: {', '.join(c['aliases'])})" if c.get("aliases") else ""
+        lines.append(f"- {c['id']}: {c['name']}{alias}")
+    if not data["characters"]:
+        lines.append("- (none yet)")
+    lines.append("\nKnown locations:")
+    lines += [f"- {v['name']}" for v in data["locations"].values()] or ["- (none yet)"]
+    if data["panels"]:
+        lines.append(f"\nPrevious panel (for continuity): {_panel_summary(data['panels'][-1], data)}")
+    lines.append(f"\nNovel text:\n{chunk}")
+    return "\n".join(lines)
 
 
-def normalize_panel(raw: dict, idx: int, characters: dict[str, dict], style: str) -> dict:
-    p = {
-        "id": idx,
-        "shot": raw.get("shot") if raw.get("shot") in SHOT_TYPES else "medium",
-        "characters": [c for c in raw.get("characters", []) if c in characters],
-        "scene": raw.get("scene", ""),
-        "action": raw.get("action", ""),
-        "emotion": raw.get("emotion", ""),
-        "narration": raw.get("narration", ""),
-        "dialogue": [d for d in raw.get("dialogue", []) if isinstance(d, dict) and d.get("text")][:2],
+def _norm_shot(v) -> str:
+    return _SHOT_KEYS.get(re.sub(r"[\s_-]", "", _s(v).lower()), "medium")
+
+
+def make_panels(raw: dict, lookup: dict[str, str], locations: dict[str, dict]) -> list[dict]:
+    """Normalize one LLM panel. Long conversations are split into extra
+    panels instead of silently dropping lines."""
+    def resolve(x):
+        return lookup.get(_s(x).lower()) if isinstance(x, str) else None
+
+    chars = _unique([cid for cid in map(resolve, _as_list(raw.get("characters"))) if cid])
+    dialogue = []
+    for d in _as_list(raw.get("dialogue")):
+        if isinstance(d, str):
+            d = {"speaker": "", "text": d}
+        if isinstance(d, dict) and _s(d.get("text")):
+            spk = _s(d.get("speaker"))
+            dialogue.append({"speaker": resolve(spk) or spk, "text": _s(d["text"])})
+
+    base = {
+        "shot": _norm_shot(raw.get("shot")),
+        "characters": chars,
+        "location": merge_location(locations, _s(raw.get("location")), _s(raw.get("location_detail"))),
+        "time_light": _s(raw.get("time_light")),
+        "action": _s(raw.get("action")),
+        "emotion": _s(raw.get("emotion")),
+        "narration": _s(raw.get("narration")),
+        "dialogue": dialogue[:MAX_LINES_PER_PANEL],
         "prompt_override": None,
     }
-    p["prompt"] = build_prompt(p, characters, style)
-    return p
+    panels = [base]
+    rest = dialogue[MAX_LINES_PER_PANEL:]
+    known_ids = set(lookup.values())
+    while rest:
+        part, rest = rest[:MAX_LINES_PER_PANEL], rest[MAX_LINES_PER_PANEL:]
+        speakers = _unique([d["speaker"] for d in part if d["speaker"] in known_ids])
+        panels.append(dict(base, shot="close-up" if speakers else base["shot"],
+                           characters=speakers or base["characters"],
+                           narration="", dialogue=part))
+    return panels
 
 
-# ------------------------------------------------------------------------ main
-
-def novel_to_panels(text: str, llm: LLMFn, characters: list[dict] | None = None,
-                    style: str = DEFAULT_STYLE, log=print) -> dict:
-    characters = extract_characters(llm, text, characters or [])
-    log(f"characters: {', '.join(c['name'] for c in characters)}")
-    by_id = {c["id"]: c for c in characters}
-
-    panels, prev_tail = [], ""
-    chunks = chunk_text(text)
-    for i, chunk in enumerate(chunks, 1):
-        raws = split_to_panels(llm, chunk, characters, prev_tail)
-        for raw in raws:
-            panels.append(normalize_panel(raw, len(panels) + 1, by_id, style))
-        if panels:
-            prev_tail = json.dumps(panels[-1], ensure_ascii=False)
-        log(f"chunk {i}/{len(chunks)} -> {len(panels)} panels total")
-
-    return {"style": style, "characters": characters, "panels": panels}
+def _article(word: str) -> str:
+    return "An" if word[:1].lower() in "aeiou" else "A"
 
 
-def rebuild_prompts(data: dict) -> dict:
-    """Re-generate prompts after you hand-edit the JSON (overrides are kept)."""
-    by_id = {c["id"]: c for c in data["characters"]}
-    for p in data["panels"]:
-        p["prompt"] = build_prompt(p, by_id, data.get("style", DEFAULT_STYLE))
-    return data
+def build_prompt(panel: dict, characters: dict[str, dict], locations: dict[str, dict],
+                 style: str = DEFAULT_STYLE) -> str:
+    """Natural-language prompt (FLUX.2 follows sentences better than tag lists).
+    Character N matches reference image N in panel['characters'] order."""
+    shot = panel.get("shot") or "medium"
+    parts = [style.rstrip(". ") + ".", f"{_article(shot)} {shot} shot."]
+    refs = [characters[c] for c in panel.get("characters", []) if c in characters]
+    for i, c in enumerate(refs, 1):
+        look = c.get("appearance") or "a person"
+        parts.append(f"Character {i} (reference image {i}): {look.rstrip('. ')}.")
+    if panel.get("action"):
+        parts.append(panel["action"].rstrip(". ") + ".")
+    if panel.get("emotion"):
+        parts.append(f"Expression and mood: {panel['emotion'].rstrip('. ')}.")
+    loc = locations.get(panel.get("location", ""))
+    setting = []
+    if loc:
+        setting.append(loc["name"] + (f", {loc['detail'].rstrip('. ')}" if loc.get("detail") else ""))
+    if panel.get("time_light"):
+        setting.append(panel["time_light"].rstrip(". "))
+    if setting:
+        parts.append(f"Setting: {'; '.join(setting)}.")
+    parts.append("Clean artwork without any lettering or speech bubbles.")
+    return " ".join(parts)
 
 
 def final_prompt(panel: dict) -> str:
@@ -211,40 +404,179 @@ def final_prompt(panel: dict) -> str:
     return panel.get("prompt_override") or panel["prompt"]
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description="Novel text -> webtoon panel JSON")
-    ap.add_argument("input", help="novel .txt file (UTF-8)")
+# ------------------------------------------------------------------------ core
+
+def new_state(characters: list[dict] | None = None, locations: dict | None = None,
+              style: str = DEFAULT_STYLE) -> dict:
+    return {"version": 2, "style": style,
+            "characters": [dict(c) for c in characters or []],
+            "locations": dict(locations or {}),
+            "panels": [],
+            "progress": {"chunks_done": 0, "chunks_total": 0}}
+
+
+def process_chunk(data: dict, chunk: str, llm: LLMFn, log=print) -> int:
+    """Adapt one chunk; append its panels to data. Returns panels added."""
+    for attempt in range(2):
+        reply = ask_json(llm, PANEL_SYSTEM, build_user_message(data, chunk))
+        if isinstance(reply, list):
+            reply = {"panels": reply}
+        raws = [r for r in _as_list(reply.get("panels")) if isinstance(r, dict)]
+        if raws:
+            break
+        log("  ! LLM returned no panels, retrying")
+    else:
+        raise RuntimeError("LLM returned no panels for this chunk")
+
+    extra = merge_characters(data["characters"], _as_list(reply.get("new_characters")), log)
+    lookup = char_lookup(data["characters"])
+    lookup.update(extra)
+    by_id = {c["id"]: c for c in data["characters"]}
+    added = 0
+    for raw in raws:
+        for p in make_panels(raw, lookup, data["locations"]):
+            p = {"id": len(data["panels"]) + 1, **p}
+            p["prompt"] = build_prompt(p, by_id, data["locations"], data["style"])
+            data["panels"].append(p)
+            added += 1
+    return added
+
+
+def process_chunks(data: dict, chunks: list[str], llm: LLMFn, log=print,
+                   on_chunk_done: Callable[[], None] | None = None) -> dict:
+    prog = data["progress"]
+    prog["chunks_total"] = len(chunks)
+    for i in range(prog.get("chunks_done", 0), len(chunks)):
+        added = process_chunk(data, chunks[i], llm, log)
+        prog["chunks_done"] = i + 1
+        if on_chunk_done:
+            on_chunk_done()
+        log(f"chunk {i + 1}/{len(chunks)}: +{added} panels ({len(data['panels'])} total)")
+    return data
+
+
+def novel_to_panels(text: str, llm: LLMFn, characters: list[dict] | None = None,
+                    locations: dict | None = None, style: str = DEFAULT_STYLE,
+                    chunk_chars: int = CHUNK_CHARS, log=print) -> dict:
+    """One-shot API (no files): novel text -> panel data."""
+    data = new_state(characters, locations, style)
+    return process_chunks(data, chunk_text(text, chunk_chars), llm, log)
+
+
+def rebuild_prompts(data: dict) -> dict:
+    """Re-generate prompts after hand-editing (prompt_override is kept)."""
+    data.setdefault("locations", {})
+    by_id = {c["id"]: c for c in data["characters"]}
+    for p in data["panels"]:
+        p["prompt"] = build_prompt(p, by_id, data["locations"], data.get("style", DEFAULT_STYLE))
+    return data
+
+
+# ------------------------------------------------------------------------ files
+
+def load_json(path: Path, default=None):
+    return json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else default
+
+
+def save_json(path: Path, obj) -> None:
+    """Atomic write: a crash mid-save never leaves a broken file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _merge_sheets(data: dict, chars_file: list | None, locs_file: dict | None) -> None:
+    """Series sheets on disk win over the copies inside panels.json."""
+    if chars_file:
+        by_id = {c["id"]: c for c in data["characters"]}
+        by_id.update({c["id"]: c for c in chars_file})
+        data["characters"] = list(by_id.values())
+    if locs_file:
+        data.setdefault("locations", {}).update(locs_file)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="webtoon-story", description="Novel text -> webtoon panel JSON")
+    ap.add_argument("input", help="novel .txt file (or panels.json with --rebuild)")
     ap.add_argument("-o", "--output", default="outputs/panels.json")
     ap.add_argument("--characters", default="characters/characters.json",
-                    help="character sheet JSON; created/extended automatically")
+                    help="series character sheet (created/extended automatically)")
+    ap.add_argument("--locations", default="characters/locations.json",
+                    help="series location sheet (created/extended automatically)")
+    ap.add_argument("--backend", choices=["ollama", "openai"], default="ollama")
     ap.add_argument("--model", default=DEFAULT_MODEL)
-    ap.add_argument("--base-url", default=DEFAULT_BASE_URL)
+    ap.add_argument("--base-url", default=None,
+                    help=f"default: {DEFAULT_OLLAMA_URL} (ollama) / {DEFAULT_OPENAI_URL} (openai)")
+    ap.add_argument("--ctx", type=int, default=DEFAULT_CTX, help="Ollama context size")
+    ap.add_argument("--chunk-chars", type=int, default=CHUNK_CHARS)
     ap.add_argument("--style", default=DEFAULT_STYLE)
+    ap.add_argument("--fresh", action="store_true", help="overwrite an existing output instead of resuming")
+    ap.add_argument("--keep-loaded", action="store_true", help="do not unload the Ollama model at the end")
     ap.add_argument("--rebuild", action="store_true",
                     help="only rebuild prompts in an edited panels JSON (input = that JSON)")
     args = ap.parse_args(argv)
 
+    char_path, loc_path = Path(args.characters), Path(args.locations)
+
     if args.rebuild:
         path = Path(args.input)
-        data = rebuild_prompts(json.loads(path.read_text(encoding="utf-8")))
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        data = load_json(path)
+        _merge_sheets(data, load_json(char_path), load_json(loc_path))
+        save_json(path, rebuild_prompts(data))
         print(f"prompts rebuilt: {path}")
-        return
+        return 0
 
-    text = Path(args.input).read_text(encoding="utf-8")
-    char_path = Path(args.characters)
-    known = json.loads(char_path.read_text(encoding="utf-8")) if char_path.exists() else []
-
-    llm = make_openai_llm(args.base_url, args.model)
-    data = novel_to_panels(text, llm, known, args.style)
-
-    char_path.parent.mkdir(parents=True, exist_ok=True)
-    char_path.write_text(json.dumps(data["characters"], ensure_ascii=False, indent=2), encoding="utf-8")
+    text = read_text_file(args.input)
+    sha = hashlib.sha1(text.encode("utf-8")).hexdigest()
+    chunks = chunk_text(text, args.chunk_chars)
     out = Path(args.output)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    data = None
+    if out.exists() and not args.fresh:
+        old = load_json(out, {})
+        prog = old.get("progress", {})
+        same = prog.get("source_sha1") == sha and prog.get("chunk_chars") == args.chunk_chars
+        if same and prog.get("chunks_done", 0) < prog.get("chunks_total", 0):
+            data = old
+            print(f"resuming from chunk {prog['chunks_done'] + 1}/{prog['chunks_total']}")
+        else:
+            print(f"{out} already exists. Use --fresh to overwrite it, "
+                  f"or --rebuild after editing it, or pick another -o.")
+            return 1
+    if data is None:
+        data = new_state(load_json(char_path, []), load_json(loc_path, {}), args.style)
+        data["progress"].update(source_sha1=sha, chunk_chars=args.chunk_chars)
+
+    base_url = args.base_url or (DEFAULT_OLLAMA_URL if args.backend == "ollama" else DEFAULT_OPENAI_URL)
+    if args.backend == "ollama":
+        llm = make_ollama_llm(base_url, args.model, num_ctx=args.ctx)
+    else:
+        llm = make_openai_llm(base_url, args.model)
+
+    def save():
+        save_json(out, data)
+        save_json(char_path, data["characters"])
+        save_json(loc_path, data["locations"])
+
+    print(f"{len(text):,} chars -> {len(chunks)} chunks, model {args.model}")
+    try:
+        process_chunks(data, chunks, llm, on_chunk_done=save)
+    except (LLMError, RuntimeError, KeyboardInterrupt) as e:
+        save()
+        done = data["progress"]["chunks_done"]
+        print(f"\nstopped at chunk {done + 1}/{len(chunks)}: {str(e) or 'interrupted'}")
+        print("progress saved - run the same command again to resume.")
+        return 1
+    finally:
+        if args.backend == "ollama" and not args.keep_loaded:
+            unload_ollama(base_url, args.model)
+
+    save()
     print(f"{len(data['panels'])} panels -> {out}")
-    print("Review/edit the JSON, then run with --rebuild if you changed panel fields.")
+    print(f"characters -> {char_path}   locations -> {loc_path}")
+    print("Review/edit them, then run with --rebuild if you changed anything.")
+    return 0
 
 
 if __name__ == "__main__":
