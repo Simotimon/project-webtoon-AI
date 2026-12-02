@@ -57,12 +57,21 @@ STYLE_PRESETS = {
                   "soft atmospheric lighting, muted earthy colors"),
     "photo": ("Photorealistic cinematic film still, shot on 35mm, natural lighting, shallow depth of field, "
               "subtle film grain, realistic skin and fabric textures"),
+    # SDXL engine: the checkpoint carries the look; these are its short style tags
+    "sdxl_anime": "masterpiece, high score, great score, absurdres, manhwa style, clean lineart, cel shading",
+    "sdxl_real": "cinematic film still, photorealistic, highly detailed, natural lighting, film grain",
 }
+STYLE_ENGINE = {"sdxl_anime": "sdxl", "sdxl_real": "sdxl"}   # everything else: FLUX.2 [klein]
 STYLE_LABELS = {
     "realistic": "실사풍 일러스트", "webtoon": "웹툰 만화체", "manhwa": "액션 극화",
     "noir": "흑백 잉크 (느와르)", "graphic_novel": "그래픽 노블", "painterly": "디지털 페인팅",
     "photo": "실사 영화 스틸",
+    "sdxl_anime": "SDXL 애니/웹툰 (Animagine XL 4.0)", "sdxl_real": "SDXL 실사 (RealVisXL 5.0)",
 }
+
+
+def style_engine(key: str) -> str:
+    return STYLE_ENGINE.get(key, "klein")
 DEFAULT_STYLE = STYLE_PRESETS["realistic"]
 # Two-GPU setup (Gemma on the 5060 Ti, FLUX.2 on the 5080): set this
 # environment variable to 1 once, and the LLM stays loaded after a run.

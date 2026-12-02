@@ -2,6 +2,22 @@
 
 All changes are logged here, newest first.
 
+## v0.8.0 — 2026-12-03
+Second drawing engine: **SDXL**.
+### Added
+- Styles `sdxl_anime` (Animagine XL 4.0) and `sdxl_real` (RealVisXL 5.0) — both CreativeML Open RAIL++-M, commercial use of generated images allowed; appear in the app's 그림체 box and in 그림체 비교 next to the [klein] styles
+- `SDXLRenderer`: fp16 SDXL + IP-Adapter Plus Face (Apache 2.0)
+  - character portraits drawn by the same checkpoint (no names in the prompt)
+  - 1 character: face reference; 2–4 characters: one face per character, each masked to its own left→right strip, prompt says who is on the left/right
+  - prompt built from the panel fields and fitted to SDXL's 75-token limit (style → people → shot → action → looks → place → mood; lowest priority dropped first)
+  - negative prompt blocks text, letters, speech bubbles, watermarks, extra fingers, clones
+  - Euler a (anime) / DPM++ 2M SDE Karras (real), 28 steps, CFG 5
+- `MultiRenderer`: picks the engine per style and keeps only one model on the GPU (style comparisons across engines free the previous model)
+- 5 new tests (53 total); the SDXL path was also run through real diffusers 0.43 code with a tiny random SDXL + tiny IP-Adapter Plus (0, 1, 2 and 3 masked faces)
+### Notes
+- SDXL face consistency is weaker than FLUX.2 [klein]'s multi-reference; per-character LoRA training would be the next step if SDXL wins the comparison
+- First SDXL use downloads ~7 GB per checkpoint + ~3.5 GB IP-Adapter (not part of Install.bat)
+
 ## v0.7.1 — 2026-12-03
 ### Added
 - Choose the drawing GPU: app **그림 GPU** box / `webtoon-gpu --image-gpu 5060` (saved in `webtoon-config.json`; re-running the installer keeps the choice)

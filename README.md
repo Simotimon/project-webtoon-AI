@@ -215,6 +215,10 @@ webtoon-render outputs/ep01/panels.json --characters-only
 | `graphic_novel` | 그래픽 노블 | thick ink outlines, flat muted colors |
 | `painterly` | 디지털 페인팅 | visible brush strokes, concept-art look |
 | `photo` | 실사 영화 스틸 | photorealistic 35 mm film still |
+| `sdxl_anime` | SDXL 애니/웹툰 | **SDXL engine**: Animagine XL 4.0 checkpoint (anime / manhwa line art) |
+| `sdxl_real` | SDXL 실사 | **SDXL engine**: RealVisXL 5.0 checkpoint (photoreal) |
+
+**SDXL engine** (`sdxl_*` styles): the checkpoint sets the look, so these draw quite differently from FLUX.2 [klein]. Character faces come from **IP-Adapter Plus Face** (h94/IP-Adapter, Apache 2.0): one face per character, each placed in its own left-to-right strip of the panel. Prompts are compacted to SDXL's 75-token limit (names removed, lowest-priority details dropped first) and a negative prompt blocks text and speech bubbles. First use downloads the checkpoint (~7 GB) + IP-Adapter (~3.5 GB). Both checkpoints are CreativeML Open RAIL++-M (commercial use of images allowed). Face consistency is weaker than [klein]'s multi-reference — compare them with **그림체 비교**.
 
 - **그림체 비교** (app) / `webtoon-render panels.json --style-test [3,22,58]` draws the same panels (3 picked automatically if none given) in every style with the same seeds and opens `style-test.html` side by side. `--styles noir,photo` limits it.
 - Pick one in the app's **그림체** box and press 그림 그리기 (CLI: `--style noir --set-style`): it becomes the episode's style.

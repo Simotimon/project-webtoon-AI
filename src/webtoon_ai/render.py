@@ -31,7 +31,7 @@ from typing import Callable
 
 from . import gpu
 from .story import (MAX_REFS, STYLE_LABELS, STYLE_PRESETS, build_prompt, final_prompt, load_json,
-                    rebuild_prompts, resolve_style, save_json, style_key)
+                    rebuild_prompts, resolve_style, save_json, style_engine, style_key, visual_text)
 
 MODELS = {
     # name: (Hugging Face repo, steps, guidance, license)
@@ -39,6 +39,19 @@ MODELS = {
     "klein-9b": ("black-forest-labs/FLUX.2-klein-9B", 4, 1.0, "FLUX Non-Commercial"),
 }
 DEFAULT_MODEL = "klein-4b"
+
+# SDXL engine: one checkpoint per look; IP-Adapter (Apache 2.0) keeps faces.
+SDXL_MODELS = {
+    "sdxl_anime": {"repo": "cagliostrolab/animagine-xl-4.0", "scheduler": "euler_a", "steps": 28, "cfg": 5.0,
+                   "license": "CreativeML Open RAIL++-M (commercial OK)"},
+    "sdxl_real": {"repo": "SG161222/RealVisXL_V5.0", "scheduler": "dpmpp_2m_karras", "steps": 28, "cfg": 5.0,
+                  "license": "CreativeML Open RAIL++-M (commercial OK)"},
+}
+IP_ADAPTER = ("h94/IP-Adapter", "sdxl_models", "ip-adapter-plus-face_sdxl_vit-h.safetensors", "models/image_encoder")
+SDXL_NEGATIVE = ("text, letters, words, speech bubble, caption, watermark, signature, logo, lowres, "
+                 "bad anatomy, bad hands, extra fingers, missing fingers, deformed, blurry, jpeg artifacts, "
+                 "duplicate, clone, cropped")
+SDXL_TOKENS = 75
 
 # (width, height) per shot type - multiples of 16, ~0.5-0.8 MP for speed
 SHOT_SIZE = {
@@ -50,6 +63,81 @@ REF_SIZE = (768, 1024)
 CHAR_SHEET = ("{style}. Character reference portrait of {name}: {look}. Half-body, facing the viewer, "
               "neutral expression, arms relaxed, plain light grey background, soft even studio light, "
               "sharp focus on the face and outfit. No text.")
+
+
+# ------------------------------------------------------------------ SDXL prompts
+
+def _who(appearance: str) -> str:
+    a = (appearance or "").lower()
+    if re.search(r"\b(girl|woman|female|lady)\b", a):
+        return "the woman"
+    if re.search(r"\b(boy|child|kid)\b", a):
+        return "the child"
+    return "the man"
+
+
+def _short(text: str, words: int) -> str:
+    w = (text or "").replace("\n", " ").split()
+    return " ".join(w[:words]).rstrip(",.;")
+
+
+def sdxl_prompt_parts(panel: dict, by_id: dict, locations: dict, tags: str) -> list[tuple[str, int]]:
+    """Short prompt pieces for SDXL's 75-token limit, with priorities
+    (higher = keep longer). Names never appear; nothing is said aloud."""
+    chars = [by_id[c] for c in panel.get("characters", []) if c in by_id][:MAX_REFS]
+    others = [c for cid, c in by_id.items() if cid not in panel.get("characters", [])]
+    parts = [(tags, 100)]
+    n = len(chars)
+    parts.append(({0: "no humans", 1: "solo"}.get(n, f"{n} people"), 95))
+    parts.append((f"{panel.get('shot', 'medium')} shot", 90))
+    action = visual_text(panel.get("action", ""), chars, others)
+    for i, c in enumerate(chars, 1):
+        action = action.replace(f"Character {i}", _who(c.get("appearance", "")))
+    if action:
+        parts.append((_short(action, 24), 85))
+    pos = ["on the left", "on the right", "in the middle", "in the back"] if n > 1 else [""]
+    for i, c in enumerate(chars):
+        look = _short(c.get("appearance", ""), 14)
+        parts.append(((f"{pos[i]}: " if pos[i] else "") + look, 80 - i))
+    emo = visual_text(panel.get("emotion", ""), chars, others)
+    if emo:
+        parts.append((_short(emo, 6), 60))
+    loc = locations.get(panel.get("location", ""), {})
+    place = loc.get("name") or _short(loc.get("detail", ""), 6)
+    if place:
+        parts.append((place, 70))
+    if loc.get("detail") and loc.get("name"):
+        parts.append((_short(loc["detail"], 10), 40))
+    if panel.get("time_light"):
+        parts.append((_short(panel["time_light"], 6), 50))
+    return parts
+
+
+def fit_prompt(parts, count_tokens, limit: int = SDXL_TOKENS) -> str:
+    """Join parts in order, dropping the lowest-priority ones until it fits."""
+    keep = list(parts)
+    while True:
+        text = ", ".join(p for p, _ in keep if p)
+        if count_tokens(text) <= limit or len(keep) <= 1:
+            return text
+        keep.remove(min(keep, key=lambda x: x[1]))
+
+
+def face_crop(img):
+    """Upper-centre of a half-body portrait: where the face is."""
+    w, h = img.size
+    return img.crop((int(w * 0.2), int(h * 0.03), int(w * 0.8), int(h * 0.5)))
+
+
+def side_masks(n: int, width: int, height: int):
+    """n vertical strips, left to right, one per character."""
+    from PIL import Image, ImageDraw
+    masks = []
+    for i in range(n):
+        m = Image.new("L", (width, height), 0)
+        ImageDraw.Draw(m).rectangle([i * width // n, 0, (i + 1) * width // n, height], fill=255)
+        masks.append(m)
+    return masks
 
 
 # ------------------------------------------------------------------ planning
@@ -143,10 +231,18 @@ def plan(data: dict, ep_dir: Path, root: Path, selection: set[int] | None = None
         for cid in p.get("characters", [])[:MAX_REFS]:
             if cid in by_id and cid not in used:
                 used.append(cid)
-    char_jobs = [{"id": cid, "name": by_id[cid].get("name", cid),
-                  "prompt": CHAR_SHEET.format(style=data.get("style", "").rstrip(". "),
-                                              name=by_id[cid].get("name", cid),
-                                              look=(by_id[cid].get("appearance") or "a person").rstrip(". ")),
+    engine = style_engine(key)
+    style = data.get("style", "").rstrip(". ")
+
+    def char_prompt(cid):
+        look = (by_id[cid].get("appearance") or "a person").rstrip(". ")
+        if engine == "sdxl":
+            return (f"{style}, solo, upper body portrait, looking at viewer, front view, neutral expression, "
+                    f"plain light grey background, {look}")
+        return CHAR_SHEET.format(style=style, name=by_id[cid].get("name", cid), look=look)
+
+    char_jobs = [{"id": cid, "name": by_id[cid].get("name", cid), "engine": engine,
+                  "prompt": char_prompt(cid),
                   "out": ref_dir(root, key) / f"{cid}.png",
                   "seed": zlib.crc32(f"ref:{cid}".encode()) & 0x7FFFFFFF}
                  for cid in used if not find_ref(root, cid, key)]
@@ -160,7 +256,11 @@ def plan(data: dict, ep_dir: Path, root: Path, selection: set[int] | None = None
         if redo and out.exists():
             seed = (seed + 1_000_003) & 0x7FFFFFFF      # a new variation
         w, h = SHOT_SIZE.get(p.get("shot", "medium"), SHOT_SIZE["medium"])
-        panel_jobs.append({"id": p["id"], "prompt": final_prompt(p), "out": out, "seed": seed,
+        if engine == "sdxl" and not p.get("prompt_override"):
+            prompt = sdxl_prompt_parts(p, by_id, data.get("locations", {}), style)
+        else:
+            prompt = final_prompt(p)
+        panel_jobs.append({"id": p["id"], "prompt": prompt, "engine": engine, "out": out, "seed": seed,
                            "width": w, "height": h,
                            "refs": [cid for cid in p.get("characters", [])[:MAX_REFS] if cid in by_id]})
     return char_jobs, panel_jobs
@@ -197,6 +297,14 @@ class Renderer:
         self.pipe, self.torch = pipe, torch
         self.log(f"model ready ({time.time() - t:.0f}s)")
 
+    def close(self):
+        self.pipe = None
+        try:
+            import torch
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+
     def draw(self, prompt: str, refs: list, width: int, height: int, seed: int):
         self.load()
         gen = self.torch.Generator(device="cpu").manual_seed(int(seed))
@@ -205,6 +313,106 @@ class Renderer:
         if refs:
             kwargs["image"] = refs if len(refs) > 1 else refs[0]
         return self.pipe(**kwargs).images[0]
+
+
+class SDXLRenderer:
+    """SDXL checkpoint + IP-Adapter Plus Face (one face per character,
+    each placed in its own vertical strip of the picture)."""
+
+    def __init__(self, key: str, offload: bool = False, log: Callable[[str], None] = print):
+        self.cfg = SDXL_MODELS[key]
+        self.key, self.offload, self.log, self.pipe = key, offload, log, None
+
+    def load(self):
+        if self.pipe is not None:
+            return
+        import torch
+        from diffusers import (DPMSolverMultistepScheduler, EulerAncestralDiscreteScheduler,
+                               StableDiffusionXLPipeline)
+        if not torch.cuda.is_available():
+            raise RuntimeError("CUDA GPU not available - check the NVIDIA driver / PyTorch CUDA install")
+        repo = self.cfg["repo"]
+        self.log(f"loading {repo} + IP-Adapter on {torch.cuda.get_device_name(0)} "
+                 f"(first time downloads ~10 GB) ...")
+        t = time.time()
+        try:
+            pipe = StableDiffusionXLPipeline.from_pretrained(repo, torch_dtype=torch.float16, variant="fp16",
+                                                             use_safetensors=True)
+        except (OSError, ValueError):
+            pipe = StableDiffusionXLPipeline.from_pretrained(repo, torch_dtype=torch.float16, use_safetensors=True)
+        if self.cfg["scheduler"] == "euler_a":
+            pipe.scheduler = EulerAncestralDiscreteScheduler.from_config(pipe.scheduler.config)
+        else:
+            pipe.scheduler = DPMSolverMultistepScheduler.from_config(
+                pipe.scheduler.config, use_karras_sigmas=True, algorithm_type="sde-dpmsolver++")
+        repo_ip, sub, weight, enc = IP_ADAPTER
+        pipe.load_ip_adapter(repo_ip, subfolder=sub, weight_name=weight, image_encoder_folder=enc)
+        if self.offload:
+            pipe.enable_model_cpu_offload()
+        else:
+            pipe.to("cuda")
+        pipe.set_progress_bar_config(disable=True)
+        self.pipe, self.torch = pipe, torch
+        self.log(f"model ready ({time.time() - t:.0f}s)")
+
+    def count_tokens(self, text: str) -> int:
+        return len(self.pipe.tokenizer(text).input_ids)
+
+    def draw(self, prompt, refs: list, width: int, height: int, seed: int):
+        from PIL import Image
+        self.load()
+        if not isinstance(prompt, str):
+            prompt = fit_prompt(prompt, self.count_tokens)
+        gen = self.torch.Generator(device="cpu").manual_seed(int(seed))
+        kw = dict(prompt=prompt, negative_prompt=SDXL_NEGATIVE, width=width, height=height,
+                  num_inference_steps=self.cfg["steps"], guidance_scale=self.cfg["cfg"], generator=gen)
+        faces = [face_crop(r) for r in refs]
+        if not faces:                                   # adapter loaded: feed it nothing that matters
+            self.pipe.set_ip_adapter_scale(0.0)
+            kw["ip_adapter_image"] = Image.new("RGB", (224, 224), (128, 128, 128))
+        elif len(faces) == 1:
+            self.pipe.set_ip_adapter_scale(0.6)
+            kw["ip_adapter_image"] = faces[0]
+        else:
+            from diffusers.image_processor import IPAdapterMaskProcessor
+            masks = IPAdapterMaskProcessor().preprocess(side_masks(len(faces), width, height),
+                                                        height=height, width=width)
+            masks = [masks.reshape(1, masks.shape[0], masks.shape[2], masks.shape[3])]
+            self.pipe.set_ip_adapter_scale([[0.55] * len(faces)])
+            kw["ip_adapter_image"] = [faces]
+            kw["cross_attention_kwargs"] = {"ip_adapter_masks": masks}
+        return self.pipe(**kw).images[0]
+
+    def close(self):
+        self.pipe = None
+        try:
+            import torch
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+
+
+class MultiRenderer:
+    """Hands out the right engine for a style; only one model is kept on the
+    GPU at a time."""
+
+    def __init__(self, klein_model: str = DEFAULT_MODEL, offload: bool = True, steps: int | None = None,
+                 log: Callable[[str], None] = print):
+        self.klein_args = (klein_model, offload, steps)
+        self.log, self.current, self.name = log, None, None
+
+    def for_engine(self, engine: str, key: str | None = None):
+        name = engine if engine == "klein" else key
+        if name != self.name:
+            if self.current is not None and hasattr(self.current, "close"):
+                self.current.close()
+            if engine == "klein":
+                m, off, st = self.klein_args
+                self.current = Renderer(m, offload=off, steps=st, log=self.log)
+            else:
+                self.current = SDXLRenderer(key, log=self.log)
+            self.name = name
+        return self.current
 
 
 def prepare_ref(img):
@@ -259,6 +467,12 @@ def set_episode_style(panels_path: Path, style: str) -> str:
     return style_key(raw["style"])
 
 
+def _engine(renderer, job, key):
+    if hasattr(renderer, "for_engine"):
+        return renderer.for_engine(job.get("engine", "klein"), key)
+    return renderer
+
+
 def _draw_jobs(char_jobs, panel_jobs, renderer, root, key, log, seeds=None, seeds_path=None) -> dict:
     from PIL import Image
     stats = {"characters": 0, "panels": 0, "seconds": 0.0}
@@ -268,7 +482,7 @@ def _draw_jobs(char_jobs, panel_jobs, renderer, root, key, log, seeds=None, seed
         log(f"[2] character portraits: {len(char_jobs)}")
     for i, j in enumerate(char_jobs, 1):
         t = time.time()
-        img = renderer.draw(j["prompt"], [], *REF_SIZE, j["seed"])
+        img = _engine(renderer, j, key).draw(j["prompt"], [], *REF_SIZE, j["seed"])
         _save(img, j["out"])
         stats["characters"] += 1
         log(f"  {i}/{len(char_jobs)} {j['name']} -> {j['out'].name} ({time.time() - t:.1f}s)")
@@ -283,7 +497,7 @@ def _draw_jobs(char_jobs, panel_jobs, renderer, root, key, log, seeds=None, seed
             if rp:
                 with Image.open(rp) as im:
                     refs.append(prepare_ref(im))
-        img = renderer.draw(j["prompt"], refs, j["width"], j["height"], j["seed"])
+        img = _engine(renderer, j, key).draw(j["prompt"], refs, j["width"], j["height"], j["seed"])
         _save(img, j["out"])
         if seeds_path is not None:
             seeds[str(j["id"])] = j["seed"]
@@ -436,8 +650,9 @@ def main(argv=None) -> int:
         return 2
     panels_path = Path(args.panels)
     root = Path(args.root)
-    renderer = Renderer(args.model, offload=not args.no_offload, steps=args.steps)
-    print(f"model: {args.model} ({MODELS[args.model][3]})")
+    renderer = MultiRenderer(args.model, offload=not args.no_offload, steps=args.steps)
+    print(f"klein model: {args.model} ({MODELS[args.model][3]}); SDXL styles: "
+          + ", ".join(f"{k} ({v['license']})" for k, v in SDXL_MODELS.items()))
     try:
         if args.style_test is not None:
             ids = None if args.style_test == "auto" else sorted(parse_selection(args.style_test) or [])

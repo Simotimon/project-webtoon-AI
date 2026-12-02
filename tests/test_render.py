@@ -37,6 +37,8 @@ class FakeRenderer:
         self.calls = []
 
     def draw(self, prompt, refs, width, height, seed):
+        if not isinstance(prompt, str):                       # SDXL: prompt parts
+            prompt = render.fit_prompt(prompt, lambda s: len(s.split()), 200)
         self.calls.append({"prompt": prompt, "refs": len(refs), "size": (width, height), "seed": seed})
         return Image.new("RGB", (width // 16, height // 16), (90, 90, 90))
 
@@ -167,6 +169,80 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(render.pick_test_panels(DATA), [2, 1, 3])
         self.assertEqual(render.set_episode_style(self.panels, "manhwa"), "manhwa")
         self.assertIn("action manhwa", json.loads(self.panels.read_text(encoding="utf-8"))["style"])
+
+    def test_sdxl_prompt_parts(self):
+        by_id = {"a": {"id": "a", "name": "Do Yoon", "appearance": "man, 30s, tactical gear"},
+                 "b": {"id": "b", "name": "카이아", "appearance": "young woman, blonde hair, medical uniform"}}
+        p = {"shot": "medium", "characters": ["a", "b"], "action": "Do Yoon asks 카이아 about the wound.",
+             "emotion": "worried", "location": "x", "time_light": "night"}
+        parts = render.sdxl_prompt_parts(p, by_id, {"x": {"name": "tent", "detail": "field hospital"}}, "TAGS")
+        text = ", ".join(s for s, _ in parts)
+        self.assertTrue(text.startswith("TAGS, 2 people, medium shot"))
+        self.assertNotIn("Do Yoon", text)
+        self.assertNotIn("카이아", text)
+        self.assertNotIn("asks", text)
+        self.assertIn("the man gestures", text)
+        self.assertIn("on the left: man, 30s", text)
+        self.assertIn("on the right: young woman", text)
+        solo = render.sdxl_prompt_parts({"characters": [], "shot": "wide", "action": "Empty road"}, {}, {}, "T")
+        self.assertIn(("no humans", 95), solo)
+
+    def test_fit_prompt_drops_lowest_priority(self):
+        parts = [("a b c", 100), ("d e", 50), ("f", 90), ("g h i j", 10)]
+        count = lambda s: len(s.replace(",", " ").split())
+        self.assertEqual(render.fit_prompt(parts, count, 99), "a b c, d e, f, g h i j")
+        self.assertEqual(render.fit_prompt(parts, count, 6), "a b c, d e, f")
+        self.assertEqual(render.fit_prompt(parts, count, 4), "a b c, f")
+        self.assertEqual(render.fit_prompt(parts, count, 1), "a b c")
+
+    def test_masks_and_face_crop(self):
+        m = render.side_masks(2, 64, 32)
+        self.assertEqual(m[0].getpixel((5, 5)), 255)
+        self.assertEqual(m[0].getpixel((60, 5)), 0)
+        self.assertEqual(m[1].getpixel((60, 5)), 255)
+        self.assertEqual(render.face_crop(Image.new("RGB", (768, 1024))).size, (461, 482))
+
+    def test_sdxl_style_plan_and_engine_switch(self):
+        data = json.loads(self.panels.read_text(encoding="utf-8"))
+        data["style"] = story.resolve_style("sdxl_real")
+        chars, panels = render.plan(data, self.ep, self.root)
+        self.assertTrue(all(j["engine"] == "sdxl" for j in chars + panels))
+        self.assertNotIn("준호", chars[0]["prompt"])                       # no names in portraits
+        self.assertIsInstance(panels[1]["prompt"], list)                    # parts, fitted at draw time
+        self.assertEqual(panels[2]["prompt"], "MINE")                       # manual prompt still wins
+        self.assertTrue(str(chars[0]["out"]).endswith("refs/sdxl_real/junho.png"))
+
+        made = []
+
+        class FakeEngine:
+            def __init__(self, name):
+                made.append(name)
+
+            def draw(self, *a):
+                return Image.new("RGB", (8, 8))
+
+            def close(self):
+                made.append("close")
+
+        multi = render.MultiRenderer()
+        render.Renderer, render.SDXLRenderer, orig = (lambda *a, **k: FakeEngine("klein"),
+                                                      lambda key, **k: FakeEngine(key),
+                                                      (render.Renderer, render.SDXLRenderer))
+        try:
+            a = multi.for_engine("klein", "webtoon")
+            self.assertIs(multi.for_engine("klein", "noir"), a)              # same model for klein styles
+            multi.for_engine("sdxl", "sdxl_anime")
+            multi.for_engine("sdxl", "sdxl_real")
+        finally:
+            render.Renderer, render.SDXLRenderer = orig
+        self.assertEqual(made, ["klein", "close", "sdxl_anime", "close", "sdxl_real"])
+
+    def test_style_test_mixes_engines(self):
+        fake = FakeRenderer()
+        render.style_test(self.panels, fake, self.root, [2], ["webtoon", "sdxl_anime"], log=lambda *a: None)
+        prompts = [c["prompt"] for c in fake.calls]
+        self.assertTrue(any(p.startswith("masterpiece") for p in prompts))
+        self.assertTrue(any(p.startswith("Korean webtoon style") for p in prompts))
 
     def test_render_command(self):
         cmd = app.build_render_command("ep01")

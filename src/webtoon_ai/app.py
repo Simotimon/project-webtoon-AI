@@ -219,7 +219,7 @@ def main() -> int:
                  width=26).pack(side="left")
     compare_btn = ttk.Button(style_row, text="그림체 비교")
     compare_btn.pack(side="left", padx=6)
-    ttk.Label(style_row, text="같은 컷 3개를 모든 그림체로 그려서 나란히 보여줘요 (약 5분)",
+    ttk.Label(style_row, text="같은 컷 3개를 모든 그림체로 비교 (5080 약 10분 / 5060 Ti 약 20분, 첫 회 SDXL 약 20GB 다운로드)",
               foreground="#777").pack(side="left")
     r += 1
 
