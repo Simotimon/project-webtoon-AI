@@ -104,6 +104,8 @@ project-webtoon-AI/
    - creates a **Webtoon AI** shortcut on the desktop and in the Start menu
 3. Open **Webtoon AI** from the desktop → pick a novel `.txt` → choose style / violence → **▶ 시작**.
 
+**콘티 고치기** repairs a finished episode without re-running the LLM: re-links characters and speakers by name/alias (`Do-yoon` → `do_yoon`, `렌` → `marcus_ren`), fills panels that have nobody in them from their action text, tidies place names, rebuilds prompts, and lists names it could not match (add them as `aliases` in `characters/characters.json`, then repair again). The original is kept as `panels.before-repair.json`. CLI: `webtoon-story outputs/ep01/panels.json --repair`.
+
 **콘티 보기** opens the storyboard (`storyboard.html`) in your browser — a vertical, webtoon-style preview of every panel with its narration and dialogue (no images yet). See [docs/sample/storyboard.html](docs/sample/storyboard.html) for an example.
 
 The app starts Ollama on the right GPU by itself (no extra window), downloads a missing model, shows the progress log, and stops Ollama when you close it. **■ 중지** stops a run; pressing Start again with the same settings resumes where it stopped. Results go to `outputs\<episode>\panels.json`.

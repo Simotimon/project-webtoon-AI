@@ -150,7 +150,26 @@ def main() -> int:
         except Exception as e:
             messagebox.showerror("Webtoon AI", f"콘티를 열 수 없어요: {e}")
 
+    def fix_board():
+        path = output_path(ep_var.get())
+        if not path.exists():
+            messagebox.showinfo("Webtoon AI", f"고칠 콘티가 없어요.\n({path})")
+            return
+        if state["busy"]:
+            return
+        try:
+            from .story import format_report, repair_file
+            report = repair_file(path, ROOT / "characters" / "characters.json",
+                                 ROOT / "characters" / "locations.json")
+            log("\n[콘티 고치기]\n" + format_report(report))
+            log(f"원본 백업: {path.with_name('panels.before-repair.json')}")
+            storyboard.write_storyboard(path)
+            log("콘티 다시 만듦 - '콘티 보기'로 확인하세요.")
+        except Exception as e:
+            messagebox.showerror("Webtoon AI", f"콘티 고치기 실패: {e}")
+
     ttk.Button(btns, text="콘티 보기", command=show_board).pack(side="left", padx=(0, 6))
+    ttk.Button(btns, text="콘티 고치기", command=fix_board).pack(side="left", padx=(0, 6))
     ttk.Button(btns, text="결과 폴더 열기",
                command=lambda: open_folder(output_path(ep_var.get()).parent)).pack(side="left")
     r += 1

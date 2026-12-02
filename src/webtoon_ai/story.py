@@ -229,14 +229,76 @@ def _unique(items: list) -> list:
 
 # ------------------------------------------------------------------- characters
 
+_NAME_JUNK = re.compile(r"[\s_\-.'’`·ㆍ]+")
+_HANGUL = re.compile(r"[가-힣]")
+
+
+def norm_name(s) -> str:
+    """'Do-yoon', 'do_yoon', 'Do Yoon' -> 'doyoon'."""
+    return _NAME_JUNK.sub("", s.lower()) if isinstance(s, str) else ""
+
+
+def _name_keys(c: dict) -> list[str]:
+    """Full keys for a character: id, name, aliases (normalized)."""
+    keys = [c["id"], c.get("name", "")] + _as_list(c.get("aliases"))
+    return [k for k in (norm_name(x) for x in keys) if k]
+
+
+def _name_tokens(c: dict) -> list[str]:
+    """Partial keys: words of the name and id parts ('마커스 렌' -> '렌',
+    'marcus_ren' -> 'ren'). Hangul words of any length, Latin words >= 3."""
+    words = []
+    for src in [c.get("name", "")] + _as_list(c.get("aliases")):
+        if isinstance(src, str):
+            words += src.split()
+    words += re.split(r"[_\-]+", c["id"])
+    out = []
+    for w in words:
+        k = norm_name(w)
+        if k and (_HANGUL.search(k) or len(k) >= 3):
+            out.append(k)
+    return out
+
+
 def char_lookup(characters: list[dict]) -> dict[str, str]:
-    """Map id / name / alias (lowercased) -> character id."""
-    lk = {}
+    """Map normalized id / name / alias (and unambiguous name words) -> id."""
+    lk: dict[str, str] = {}
     for c in characters:
-        for key in [c["id"], c.get("name", "")] + _as_list(c.get("aliases")):
-            if isinstance(key, str) and key.strip():
-                lk.setdefault(key.strip().lower(), c["id"])
+        for k in _name_keys(c):
+            lk.setdefault(k, c["id"])
+    token_owner: dict[str, set] = {}
+    for c in characters:
+        for k in _name_tokens(c):
+            token_owner.setdefault(k, set()).add(c["id"])
+    for k, owners in token_owner.items():
+        if len(owners) == 1 and k not in lk:
+            lk[k] = next(iter(owners))
     return lk
+
+
+def resolve_name(x, lookup: dict[str, str]) -> str | None:
+    return lookup.get(norm_name(x)) if isinstance(x, str) else None
+
+
+def find_mentions(text: str, lookup: dict[str, str]) -> list[str]:
+    """Character ids whose name/alias/id appears in a (mostly English) text:
+    'Han Do-yoon stands' -> do_yoon, "렌's face" -> marcus_ren."""
+    if not text:
+        return []
+    flat = re.sub(r"[\-_.'’`·]", "", text.lower())     # "do-yoon's" -> "doyoons"
+    solid = re.sub(r"\s+", "", flat)                   # "do yoon" -> "doyoon"
+    found = []
+    for key, cid in sorted(lookup.items(), key=lambda kv: -len(kv[0])):
+        if _HANGUL.search(key):
+            hit = key in solid
+        elif len(key) < 3:
+            hit = False
+        else:
+            hit = re.search(rf"(?<![a-z0-9]){re.escape(key)}s?(?![a-z0-9])", flat) is not None
+            hit = hit or (len(key) >= 6 and key in solid)
+        if hit and cid not in found:
+            found.append(cid)
+    return found
 
 
 def merge_characters(characters: list[dict], new: list, log=print) -> dict[str, str]:
@@ -250,12 +312,13 @@ def merge_characters(characters: list[dict], new: list, log=print) -> dict[str, 
         raw_id = _s(c.get("id"))
         if not name:
             continue
-        lookup = char_lookup(characters)
+        full = {k: v for k, v in char_lookup(characters).items()
+                if any(k in _name_keys(x) for x in characters if x["id"] == v)}
         aliases = [a.strip() for a in _as_list(c.get("aliases")) if isinstance(a, str) and a.strip()]
-        existing = next((lookup[k.lower()] for k in [name] + aliases if k.lower() in lookup), None)
+        existing = next((full[norm_name(k)] for k in [name] + aliases if norm_name(k) in full), None)
         if existing:                         # already known under another key
             if raw_id:
-                extra[raw_id.lower()] = existing
+                extra[norm_name(raw_id)] = existing
             continue
         ids = {x["id"] for x in characters}
         base = _slug(raw_id) or f"char{len(characters) + 1}"
@@ -265,7 +328,7 @@ def merge_characters(characters: list[dict], new: list, log=print) -> dict[str, 
         appearance = _s(c.get("appearance"))
         characters.append({"id": cid, "name": name, "aliases": aliases, "appearance": appearance})
         if raw_id:
-            extra[raw_id.lower()] = cid
+            extra[norm_name(raw_id)] = cid
         log(f"  + new character: {name} ({cid})")
         if not appearance:
             log(f"    ! no appearance for {name} - fill it in characters.json")
@@ -274,10 +337,22 @@ def merge_characters(characters: list[dict], new: list, log=print) -> dict[str, 
 
 # -------------------------------------------------------------------- locations
 
+_JUNK_PLACES = {"", "unknown", "none", "n/a", "na", "null", "same", "same location", "unspecified"}
+
+
 def merge_location(locations: dict[str, dict], name: str, detail: str) -> str:
-    key = name.strip().lower()
-    if not key:
-        return ""
+    name = re.sub(r"[_]+", " ", name).strip()
+    key = name.lower()
+    if key in _JUNK_PLACES:
+        if not detail.strip():
+            return ""
+        # a real place with a useless name: keep its description under a new key
+        for k, v in locations.items():
+            if not v.get("name") and v.get("detail") == detail.strip():
+                return k
+        key = f"place {sum(1 for k in locations if k.startswith('place ')) + 1}"
+        locations[key] = {"name": "", "detail": detail.strip()}
+        return key
     if key not in locations:
         locations[key] = {"name": name.strip(), "detail": detail.strip()}
     elif not locations[key].get("detail") and detail.strip():
@@ -293,14 +368,14 @@ Reply with ONE JSON object only, no other text:
 {
   "new_characters": [
     {"id": "short lowercase ascii id",
-     "name": "name as written in the text",
-     "aliases": ["other names or titles the text uses for this person"],
+     "name": "name exactly as written in the novel, in its original script (Korean names in Hangul)",
+     "aliases": ["every other name, nickname, title or romanization used for this person, e.g. 도윤, Do-yoon, 한 일병"],
      "appearance": "concise English visual description: gender, age, hair, eyes, build, outfit"}
   ],
   "panels": [
     {"shot": one of SHOT_TYPES,
-     "characters": ["ids of the characters visible in this panel"],
-     "location": "short English place name; reuse known location names exactly",
+     "characters": ["ids of EVERY character visible in this panel, including the protagonist"],
+     "location": "short plain English place name like \"village square\"; reuse known names exactly; never ids, codes or \"unknown\"",
      "location_detail": "English visual description of the place, only for a NEW location, otherwise \\"\\"",
      "time_light": "English: time of day, lighting, weather",
      "action": "English: what happens and the poses",
@@ -311,10 +386,11 @@ Reply with ONE JSON object only, no other text:
 }
 
 Rules:
-- new_characters: only people who are NOT in the known list and appear on screen. If the text gives no appearance, invent a specific one.
+- new_characters: every person who appears or speaks in this text and is NOT in the known list - including the protagonist and the point-of-view character, from their very first panel. If the text gives no appearance, invent a specific one.
+- Every "characters" entry and every "speaker" must be an id from the known list or from new_characters. Use "narrator" as speaker only for inner monologue.
 - One moment per panel. At most 2 dialogue lines per panel; use more panels for longer conversations.
 - Keep every story beat and every line of dialogue. You may shorten long lines, but never drop them.
-- Vary the shot types for rhythm.
+- Shot rhythm like a real webtoon: never more than 2 panels in a row with the same shot type; "medium" for at most about a third of the panels; close-up or extreme close-up for emotion and small details; wide or establishing whenever the place or time changes.
 - Descriptions in English. Narration and dialogue in the original language of the novel. Never write Chinese.
 
 Realism (this is a near-photorealistic anti-war webtoon):
@@ -373,7 +449,7 @@ def make_panels(raw: dict, lookup: dict[str, str], locations: dict[str, dict]) -
     """Normalize one LLM panel. Long conversations are split into extra
     panels instead of silently dropping lines."""
     def resolve(x):
-        return lookup.get(_s(x).lower()) if isinstance(x, str) else None
+        return resolve_name(x, lookup)
 
     chars = _unique([cid for cid in map(resolve, _as_list(raw.get("characters"))) if cid])
     dialogue = []
@@ -428,7 +504,9 @@ def build_prompt(panel: dict, characters: dict[str, dict], locations: dict[str, 
     loc = locations.get(panel.get("location", ""))
     setting = []
     if loc:
-        setting.append(loc["name"] + (f", {loc['detail'].rstrip('. ')}" if loc.get("detail") else ""))
+        place = ", ".join(x.rstrip(". ") for x in (loc.get("name", ""), loc.get("detail", "")) if x)
+        if place:
+            setting.append(place)
     if panel.get("time_light"):
         setting.append(panel["time_light"].rstrip(". "))
     if setting:
@@ -475,6 +553,7 @@ def process_chunk(data: dict, chunk: str, llm: LLMFn, log=print) -> int:
     for raw in raws:
         for p in make_panels(raw, lookup, data["locations"]):
             p = {"id": len(data["panels"]) + 1, **p}
+            _fill_characters(p, lookup)
             p["prompt"] = build_prompt(p, by_id, data["locations"], data["style"])
             data["panels"].append(p)
             added += 1
@@ -501,6 +580,102 @@ def novel_to_panels(text: str, llm: LLMFn, characters: list[dict] | None = None,
     """One-shot API (no files): novel text -> panel data."""
     data = new_state(characters, locations, style, violence)
     return process_chunks(data, chunk_text(text, chunk_chars), llm, log)
+
+
+def _fill_characters(p: dict, lookup: dict[str, str]) -> bool:
+    """A panel with nobody in it: take the people named in its action, or its speakers."""
+    if p.get("characters"):
+        return False
+    ids = set(lookup.values())
+    found = find_mentions(p.get("action", ""), lookup)
+    found += [d["speaker"] for d in p.get("dialogue", []) if d.get("speaker") in ids]
+    p["characters"] = _unique(found)
+    return bool(p["characters"])
+
+
+def repair(data: dict) -> dict:
+    """Fix a finished panels.json without the LLM: re-link characters and
+    speakers by name/alias, fill empty panels from their action text, drop junk
+    locations, rebuild prompts. Returns a report."""
+    from collections import Counter
+    lookup = char_lookup(data["characters"])
+    ids = {c["id"] for c in data["characters"]}
+    rep_ = {"panels": len(data["panels"]), "speakers_fixed": 0, "characters_fixed": 0,
+            "panels_filled": 0, "locations_cleared": 0, "locations_renamed": 0, "still_empty": 0}
+    unresolved: Counter = Counter()
+    locs = data.setdefault("locations", {})
+    for p in data["panels"]:
+        before = list(p.get("characters", []))
+        fixed = []
+        for c in before:
+            cid = c if c in ids else resolve_name(c, lookup)
+            if cid:
+                fixed.append(cid)
+                if cid != c:
+                    rep_["characters_fixed"] += 1
+            else:
+                unresolved[c] += 1
+        p["characters"] = _unique(fixed)
+        for d in p.get("dialogue", []):
+            spk = d.get("speaker", "")
+            if spk in ids or not spk or spk == "narrator":
+                continue
+            cid = resolve_name(spk, lookup)
+            if cid:
+                d["speaker"] = cid
+                rep_["speakers_fixed"] += 1
+            else:
+                unresolved[spk] += 1
+        if _fill_characters(p, lookup):
+            rep_["panels_filled"] += 1
+        if not p["characters"]:
+            rep_["still_empty"] += 1
+        loc = p.get("location", "")
+        if loc and loc not in locs:
+            p["location"] = ""
+            rep_["locations_cleared"] += 1
+    for k, v in locs.items():                     # "unknown" / "gyeonggi_do" -> readable
+        nm = re.sub(r"_+", " ", v.get("name", "")).strip()
+        if nm.lower() in _JUNK_PLACES:
+            nm = ""
+        if nm != v.get("name", ""):
+            v["name"] = nm
+            rep_["locations_renamed"] += 1
+    rep_["unresolved"] = dict(unresolved.most_common())
+    rep_["latin_names"] = [c["name"] for c in data["characters"]
+                           if c.get("name") and not _HANGUL.search(c["name"])]
+    rebuild_prompts(data)
+    return rep_
+
+
+def format_report(r: dict) -> str:
+    lines = [f"컷 {r['panels']}개 검사",
+             f"  화자 연결 고침: {r['speakers_fixed']}",
+             f"  인물 연결 고침: {r['characters_fixed']}",
+             f"  빈 컷에 인물 채움: {r['panels_filled']}",
+             f"  장소 이름 정리: {r.get('locations_renamed', 0)}, 없는 장소 비움: {r['locations_cleared']}",
+             f"  아직 인물 없는 컷: {r['still_empty']} (풍경/사물 컷이면 정상)"]
+    if r.get("unresolved"):
+        lines.append("  못 찾은 이름 (characters.json의 aliases에 추가하고 다시 고치기):")
+        lines += [f"    {k}  x{v}" for k, v in r["unresolved"].items()]
+    if r.get("latin_names"):
+        lines.append("  영어로 된 이름 (한글로 바꾸고 원래 이름은 aliases에): " + ", ".join(r["latin_names"]))
+    return "\n".join(lines)
+
+
+def repair_file(path: str | Path, char_path: str | Path | None = None,
+                loc_path: str | Path | None = None) -> dict:
+    """Repair panels.json in place (first backup: panels.before-repair.json)."""
+    path = Path(path)
+    data = load_json(path)
+    backup = path.with_name(path.stem + ".before-repair.json")
+    if not backup.exists():
+        save_json(backup, data)
+    _merge_sheets(data, load_json(Path(char_path)) if char_path else None,
+                  load_json(Path(loc_path)) if loc_path else None)
+    report = repair(data)
+    save_json(path, data)
+    return report
 
 
 def rebuild_prompts(data: dict) -> dict:
@@ -572,9 +747,15 @@ def main(argv=None) -> int:
                     help="unload the Ollama model at the end (default on a single GPU)")
     ap.add_argument("--rebuild", action="store_true",
                     help="only rebuild prompts in an edited panels JSON (input = that JSON)")
+    ap.add_argument("--repair", action="store_true",
+                    help="fix character/speaker links in a finished panels JSON without the LLM")
     args = ap.parse_args(argv)
 
     char_path, loc_path = Path(args.characters), Path(args.locations)
+
+    if args.repair:
+        print(format_report(repair_file(args.input, char_path, loc_path)))
+        return 0
 
     if args.rebuild:
         path = Path(args.input)

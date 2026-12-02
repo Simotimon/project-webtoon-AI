@@ -136,6 +136,62 @@ class StyleViolenceTests(unittest.TestCase):
         self.assertNotIn("VIOLENCE_RULE", seen[0])
 
 
+class RepairTests(unittest.TestCase):
+    CHARS = [{"id": "do_yoon", "name": "Do Yoon", "aliases": []},
+             {"id": "marcus_ren", "name": "마커스 렌", "aliases": []},
+             {"id": "kaia_tam", "name": "카이아 탐", "aliases": ["세이지"]}]
+
+    def test_fuzzy_names(self):
+        lk = story.char_lookup(self.CHARS)
+        self.assertEqual(story.resolve_name("doyoon", lk), "do_yoon")
+        self.assertEqual(story.resolve_name("Do-yoon", lk), "do_yoon")
+        self.assertEqual(story.resolve_name("렌", lk), "marcus_ren")
+        self.assertEqual(story.resolve_name("세이지", lk), "kaia_tam")
+        self.assertIsNone(story.resolve_name("lens", lk))
+        self.assertEqual(story.find_mentions("Han Do-yoon stands behind a burning SUV", lk), ["do_yoon"])
+        self.assertEqual(story.find_mentions("Close-up of 렌’s face", lk), ["marcus_ren"])
+        self.assertEqual(story.find_mentions("A lens flare at the rendezvous point", lk), [])
+
+    def test_shared_name_word_is_not_used(self):
+        lk = story.char_lookup([{"id": "a", "name": "김 민수"}, {"id": "b", "name": "김 지우"}])
+        self.assertIsNone(story.resolve_name("김", lk))
+        self.assertEqual(story.resolve_name("민수", lk), "a")
+
+    def test_repair(self):
+        data = {"style": "s", "characters": [dict(c) for c in self.CHARS],
+                "locations": {"unknown": {"name": "unknown", "detail": "a warehouse"},
+                              "caldia_branch": {"name": "caldia_branch", "detail": "old hotel"}},
+                "panels": [
+                    {"id": 1, "characters": [], "action": "Han Do-yoon stands", "location": "unknown",
+                     "dialogue": [{"speaker": "lens", "text": "a"}], "prompt_override": None},
+                    {"id": 2, "characters": ["doyoon"], "action": "x", "location": "caldia_branch",
+                     "dialogue": [{"speaker": "doyoon", "text": "b"}], "prompt_override": None},
+                    {"id": 3, "characters": [], "action": "the desert at dawn", "location": "gone",
+                     "dialogue": [], "prompt_override": None},
+                ]}
+        r = story.repair(data)
+        p1, p2, p3 = data["panels"]
+        self.assertEqual(p1["characters"], ["do_yoon"])
+        self.assertEqual(p2["characters"], ["do_yoon"])
+        self.assertEqual(p2["dialogue"][0]["speaker"], "do_yoon")
+        self.assertEqual(r["unresolved"], {"lens": 1})
+        self.assertEqual(r["still_empty"], 1)
+        self.assertEqual(p3["location"], "")
+        self.assertEqual(data["locations"]["unknown"]["name"], "")
+        self.assertEqual(data["locations"]["caldia_branch"]["name"], "caldia branch")
+        self.assertIn("Setting: a warehouse", p1["prompt"])
+        self.assertIn("Do Yoon", r["latin_names"])
+        self.assertIn("lens", story.format_report(r))
+
+    def test_ingest_fills_empty_panel_and_keeps_misnamed_place(self):
+        it = iter([reply([MINSU], [{"characters": [], "action": "Minsu runs", "location": "unknown",
+                                     "location_detail": "a burnt barn"}])])
+        data = story.novel_to_panels("x", lambda s, u: next(it), log=lambda *a: None)
+        p = data["panels"][0]
+        self.assertEqual(p["characters"], ["minsu"])
+        self.assertIn("a burnt barn", p["prompt"])
+
+
 class CliTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -208,6 +264,15 @@ class CliTests(unittest.TestCase):
             if old is not None:
                 os.environ[story.SEPARATE_GPUS_ENV] = old
         self.assertEqual(calls, ["unload", "unload"])   # 1st and 3rd run only
+
+    def test_repair_cli_backup(self):
+        story.make_ollama_llm = lambda *a, **k: (
+            lambda s, u: reply([MINSU], [{"characters": ["김민수"], "action": "a",
+                                          "dialogue": [{"speaker": "Min-su", "text": "x"}]}]))
+        self.assertEqual(self.cli(), 0)
+        self.assertEqual(story.main([str(self.out), "--repair", "--characters", str(self.chars),
+                                     "--locations", str(self.locs)]), 0)
+        self.assertTrue(self.out.with_name("panels.before-repair.json").exists())
 
     def test_rebuild_uses_edited_sheet(self):
         story.make_ollama_llm = lambda *a, **k: (

@@ -2,6 +2,27 @@
 
 All changes are logged here, newest first.
 
+## v0.5.2 — 2026-12-02
+Fixes found in the first real run (152 panels): 34 panels with no characters, speakers not linked, 70% medium shots, places named `unknown`.
+### Added
+- **콘티 고치기** (app button) / `webtoon-story panels.json --repair`: repairs a finished episode without the LLM
+  - re-links characters and speakers by normalized name / alias / name word (`doyoon`, `Do-yoon` → `do_yoon`; `렌` → `marcus_ren`)
+  - fills panels with nobody in them from names in the action text, or from their speakers
+  - tidies place names (`gyeonggi_do` → `gyeonggi do`; `unknown` keeps its description, loses the name)
+  - rebuilds prompts and the storyboard; reports names it could not match and Latin-only character names
+  - backup of the original: `panels.before-repair.json`
+- 5 new tests (31 total)
+### Changed
+- Name matching everywhere is now normalized (case, spaces, `-`, `_`, apostrophes) and also uses unambiguous name words
+- New panels with no characters are filled from their action text at generation time
+- LLM rules:
+  - character names in the novel's original script (Hangul), romanizations/nicknames as aliases
+  - every person who appears or speaks — including the protagonist from the first panel — must be registered
+  - `characters` must list every visible person; speakers must be known ids
+  - shot rhythm: no shot type more than 2 in a row, `medium` at most ~1/3, close-ups for emotion, wide/establishing on scene changes
+  - plain English place names, never ids or `unknown`
+- A place with a useless name but a real description is kept (`place N`) instead of dropped
+
 ## v0.5.1 — 2026-12-02
 Storyboard (콘티) preview.
 ### Added

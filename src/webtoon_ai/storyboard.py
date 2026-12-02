@@ -46,14 +46,15 @@ def render_html(data: dict, title: str = "Storyboard") -> str:
         f'<span>{_e(c.get("appearance")) or "<i>외모 설정 없음 — characters.json에서 채워주세요</i>"}</span></li>'
         for c in chars.values()) or "<li>없음</li>"
     loc_html = "".join(
-        f'<li><b>{_e(v.get("name"))}</b><span>{_e(v.get("detail"))}</span></li>'
+        f'<li><b>{_e(v.get("name") or "(이름 없음)")}</b><span>{_e(v.get("detail"))}</span></li>'
         for v in locs.values()) or "<li>없음</li>"
 
     cards = []
     for p in panels:
         shot = p.get("shot", "medium")
         ratio = FRAME_RATIO.get(shot, 95)
-        loc = locs.get(p.get("location", ""), {}).get("name", "")
+        _l = locs.get(p.get("location", ""), {})
+        loc = _l.get("name") or (_l.get("detail", "")[:40] + "…" if len(_l.get("detail", "")) > 40 else _l.get("detail", ""))
         who = " · ".join(_e(name(c)) for c in p.get("characters", []))
         meta = []
         if loc:
