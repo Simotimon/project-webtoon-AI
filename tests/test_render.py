@@ -250,12 +250,31 @@ class RenderTests(unittest.TestCase):
         self.assertNotIn("--redo", cmd)
         cmd = app.build_render_command("ep01", " 3,7-9 ")
         self.assertEqual(cmd[-3:], ["--panels", "3,7-9", "--redo"])
-        cmd = app.build_render_command("ep01", "", "noir")
-        self.assertEqual(cmd[-3:], ["--style", "noir", "--set-style"])
+        cmd = app.build_render_command("ep01", "", "noir", "direct")
+        self.assertEqual(cmd[-5:], ["--style", "noir", "--violence", "direct", "--set-style"])
         self.assertEqual(app.build_style_test_command("ep01")[-1], "--style-test")
-        choices = app.draw_style_choices()
-        self.assertIsNone(choices[app.KEEP_STYLE])
-        self.assertEqual(len(choices), 1 + len(story.STYLE_PRESETS))
+        self.assertEqual(len(app.STYLES), len(story.STYLE_PRESETS))
+        self.assertEqual(app.label_for(app.STYLES, "sdxl_real"), "SDXL 실사 (RealVisXL 5.0) (sdxl_real)")
+
+    def test_episode_settings_and_violence_prompts(self):
+        orig = app.OUTPUTS
+        app.OUTPUTS = self.root / "outputs"
+        try:
+            self.assertEqual(app.episode_settings("ep01"), ("realistic", "implied"))
+            self.assertEqual(app.episode_settings("nope"), (None, None))
+        finally:
+            app.OUTPUTS = orig
+        p = {"shot": "wide", "characters": [], "action": "A soldier is shot near the burning truck"}
+        calm = {"shot": "wide", "characters": [], "action": "Two friends share coffee"}
+        self.assertIn("Restrained, non-graphic", story.build_prompt(p, {}, {}, "S", "implied"))
+        self.assertIn("Unflinching", story.build_prompt(p, {}, {}, "S", "direct"))
+        self.assertNotIn("Restrained", story.build_prompt(calm, {}, {}, "S", "implied"))
+        self.assertIn("gore", render.sdxl_negative("implied"))
+        self.assertNotIn("gore", render.sdxl_negative("direct"))
+        parts = render.sdxl_prompt_parts(p, {}, {}, "T", "direct")
+        self.assertIn(("realistic injuries, blood", 75), parts)
+        render.set_episode_style(self.panels, None, "direct")
+        self.assertEqual(json.loads(self.panels.read_text(encoding="utf-8"))["violence"], "direct")
 
 
 if __name__ == "__main__":

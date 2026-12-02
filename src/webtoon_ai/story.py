@@ -589,8 +589,23 @@ def visual_text(text: str, panel_chars: list[dict], other_chars: list[dict]) -> 
     return ". ".join(s for s in out if s)
 
 
+_VIOLENT = re.compile(r"\b(blood\w*|bleed\w*|wound\w*|injur\w*|shot|shoots?|shooting|gun\w*|rifle\w*|"
+                      r"bullet\w*|explo\w+|blast\w*|bomb\w*|grenade\w*|kill\w*|dead|death|dies|dying|"
+                      r"corpse\w*|body bags?|stab\w*|knife|knives|fight\w*|punch\w*|hit|strikes?|attack\w*|"
+                      r"burn\w*|fire|flames?|war|battle\w*|combat|torture\w*|execut\w*)\b", re.I)
+VIOLENCE_PROMPT = {
+    "implied": "Restrained, non-graphic depiction: harm is suggested through aftermath, shadows and reactions",
+    "direct": "Unflinching, realistic depiction of the violence and injuries in the scene",
+}
+
+
+def is_violent(panel: dict) -> bool:
+    text = " ".join(str(panel.get(k, "")) for k in ("action", "emotion", "time_light"))
+    return bool(_VIOLENT.search(text))
+
+
 def build_prompt(panel: dict, characters: dict[str, dict], locations: dict[str, dict],
-                 style: str = DEFAULT_STYLE) -> str:
+                 style: str = DEFAULT_STYLE, violence: str | None = None) -> str:
     """Natural-language prompt (FLUX.2 follows sentences better than tag lists).
     Character N matches reference image N in panel['characters'] order."""
     shot = panel.get("shot") or "medium"
@@ -617,6 +632,8 @@ def build_prompt(panel: dict, characters: dict[str, dict], locations: dict[str, 
         setting.append(panel["time_light"].rstrip(". "))
     if setting:
         parts.append(f"Setting: {'; '.join(setting)}.")
+    if violence in VIOLENCE_PROMPT and is_violent(panel):
+        parts.append(VIOLENCE_PROMPT[violence] + ".")
     parts.append("Silent, wordless illustration.")
     return " ".join(parts)
 
@@ -660,7 +677,7 @@ def process_chunk(data: dict, chunk: str, llm: LLMFn, log=print) -> int:
         for p in make_panels(raw, lookup, data["locations"]):
             p = {"id": len(data["panels"]) + 1, **p}
             _fill_characters(p, lookup)
-            p["prompt"] = build_prompt(p, by_id, data["locations"], data["style"])
+            p["prompt"] = build_prompt(p, by_id, data["locations"], data["style"], data.get("violence"))
             data["panels"].append(p)
             added += 1
     return added
@@ -805,7 +822,8 @@ def rebuild_prompts(data: dict) -> dict:
     lookup = char_lookup(data["characters"])
     for p in data["panels"]:
         add_mentioned(p, lookup)
-        p["prompt"] = build_prompt(p, by_id, data["locations"], data.get("style", DEFAULT_STYLE))
+        p["prompt"] = build_prompt(p, by_id, data["locations"], data.get("style", DEFAULT_STYLE),
+                                   data.get("violence"))
     return data
 
 

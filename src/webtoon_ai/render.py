@@ -31,7 +31,8 @@ from typing import Callable
 
 from . import gpu
 from .story import (MAX_REFS, STYLE_LABELS, STYLE_PRESETS, build_prompt, final_prompt, load_json,
-                    rebuild_prompts, resolve_style, save_json, style_engine, style_key, visual_text)
+                    rebuild_prompts, resolve_style, save_json, style_engine, style_key, visual_text,
+                    is_violent, VIOLENCE_MODES)
 
 MODELS = {
     # name: (Hugging Face repo, steps, guidance, license)
@@ -81,7 +82,8 @@ def _short(text: str, words: int) -> str:
     return " ".join(w[:words]).rstrip(",.;")
 
 
-def sdxl_prompt_parts(panel: dict, by_id: dict, locations: dict, tags: str) -> list[tuple[str, int]]:
+def sdxl_prompt_parts(panel: dict, by_id: dict, locations: dict, tags: str,
+                      violence: str | None = None) -> list[tuple[str, int]]:
     """Short prompt pieces for SDXL's 75-token limit, with priorities
     (higher = keep longer). Names never appear; nothing is said aloud."""
     chars = [by_id[c] for c in panel.get("characters", []) if c in by_id][:MAX_REFS]
@@ -110,7 +112,14 @@ def sdxl_prompt_parts(panel: dict, by_id: dict, locations: dict, tags: str) -> l
         parts.append((_short(loc["detail"], 10), 40))
     if panel.get("time_light"):
         parts.append((_short(panel["time_light"], 6), 50))
+    if violence == "direct" and is_violent(panel):
+        parts.append(("realistic injuries, blood", 75))
     return parts
+
+
+def sdxl_negative(violence: str | None) -> str:
+    """implied: keep gore out of the picture entirely."""
+    return SDXL_NEGATIVE + (", blood, gore, open wounds, corpse" if violence != "direct" else "")
 
 
 def fit_prompt(parts, count_tokens, limit: int = SDXL_TOKENS) -> str:
@@ -257,10 +266,11 @@ def plan(data: dict, ep_dir: Path, root: Path, selection: set[int] | None = None
             seed = (seed + 1_000_003) & 0x7FFFFFFF      # a new variation
         w, h = SHOT_SIZE.get(p.get("shot", "medium"), SHOT_SIZE["medium"])
         if engine == "sdxl" and not p.get("prompt_override"):
-            prompt = sdxl_prompt_parts(p, by_id, data.get("locations", {}), style)
+            prompt = sdxl_prompt_parts(p, by_id, data.get("locations", {}), style, data.get("violence"))
         else:
             prompt = final_prompt(p)
         panel_jobs.append({"id": p["id"], "prompt": prompt, "engine": engine, "out": out, "seed": seed,
+                           "negative": sdxl_negative(data.get("violence")),
                            "width": w, "height": h,
                            "refs": [cid for cid in p.get("characters", [])[:MAX_REFS] if cid in by_id]})
     return char_jobs, panel_jobs
@@ -364,7 +374,8 @@ class SDXLRenderer:
         if not isinstance(prompt, str):
             prompt = fit_prompt(prompt, self.count_tokens)
         gen = self.torch.Generator(device="cpu").manual_seed(int(seed))
-        kw = dict(prompt=prompt, negative_prompt=SDXL_NEGATIVE, width=width, height=height,
+        kw = dict(prompt=prompt, negative_prompt=getattr(self, "negative", None) or SDXL_NEGATIVE,
+                  width=width, height=height,
                   num_inference_steps=self.cfg["steps"], guidance_scale=self.cfg["cfg"], generator=gen)
         faces = [face_crop(r) for r in refs]
         if not faces:                                   # adapter loaded: feed it nothing that matters
@@ -445,7 +456,7 @@ def _save(img, out: Path) -> None:
     os.replace(tmp, out)
 
 
-def _load(panels_path: Path, root: Path, style: str | None = None) -> dict:
+def _load(panels_path: Path, root: Path, style: str | None = None, violence: str | None = None) -> dict:
     data = load_json(panels_path)
     series = load_json(root / "characters" / "characters.json")
     if series:                                    # edited series sheet wins
@@ -454,14 +465,19 @@ def _load(panels_path: Path, root: Path, style: str | None = None) -> dict:
         data["characters"] = list(merged.values())
     if style:
         data["style"] = resolve_style(style)
+    if violence:
+        data["violence"] = violence
     rebuild_prompts(data)                         # latest sheets + prompt rules (overrides kept)
     return data
 
 
-def set_episode_style(panels_path: Path, style: str) -> str:
-    """Make a style the episode's style (storyboard shows that style's images)."""
+def set_episode_style(panels_path: Path, style: str | None, violence: str | None = None) -> str:
+    """Make a style (and violence mode) the episode's own."""
     raw = load_json(panels_path)
-    raw["style"] = resolve_style(style)
+    if style:
+        raw["style"] = resolve_style(style)
+    if violence:
+        raw["violence"] = violence
     rebuild_prompts(raw)
     save_json(panels_path, raw)
     return style_key(raw["style"])
@@ -497,7 +513,10 @@ def _draw_jobs(char_jobs, panel_jobs, renderer, root, key, log, seeds=None, seed
             if rp:
                 with Image.open(rp) as im:
                     refs.append(prepare_ref(im))
-        img = _engine(renderer, j, key).draw(j["prompt"], refs, j["width"], j["height"], j["seed"])
+        eng = _engine(renderer, j, key)
+        if j.get("negative") and hasattr(eng, "cfg"):
+            eng.negative = j["negative"]
+        img = eng.draw(j["prompt"], refs, j["width"], j["height"], j["seed"])
         _save(img, j["out"])
         if seeds_path is not None:
             seeds[str(j["id"])] = j["seed"]
@@ -510,8 +529,8 @@ def _draw_jobs(char_jobs, panel_jobs, renderer, root, key, log, seeds=None, seed
 
 def run(panels_path: Path, renderer, root: Path, selection: set[int] | None = None,
         redo: bool = False, characters_only: bool = False, log: Callable[[str], None] = print,
-        style: str | None = None) -> dict:
-    data = _load(panels_path, root, style)
+        style: str | None = None, violence: str | None = None) -> dict:
+    data = _load(panels_path, root, style, violence)
     key = style_key(data["style"])
     ep_dir = panels_path.parent
     migrate_legacy(root, ep_dir, style_key(load_json(panels_path).get("style", "")), log)
@@ -623,7 +642,10 @@ def main(argv=None) -> int:
     ap.add_argument("--characters-only", action="store_true", help="only make missing character portraits")
     ap.add_argument("--style", default=None,
                     help="art style preset (" + ", ".join(STYLE_PRESETS) + ") or your own sentence")
-    ap.add_argument("--set-style", action="store_true", help="also save --style as the episode's style")
+    ap.add_argument("--violence", choices=VIOLENCE_MODES, default=None,
+                    help="implied: no gore in the picture; direct: realistic injuries")
+    ap.add_argument("--set-style", action="store_true",
+                    help="also save --style / --violence as the episode's own")
     ap.add_argument("--style-test", nargs="?", const="auto", default=None, metavar="PANELS",
                     help="draw these panels (default: 3 picked automatically) in every style and compare")
     ap.add_argument("--styles", default=None, help="styles for --style-test, comma-separated")
@@ -659,11 +681,11 @@ def main(argv=None) -> int:
             styles = [s.strip() for s in args.styles.split(",")] if args.styles else None
             style_test(panels_path, renderer, root, ids, styles)
             return 0
-        if args.style and args.set_style:
-            print(f"episode style -> {set_episode_style(panels_path, args.style)}")
-            args.style = None
+        if (args.style or args.violence) and args.set_style:
+            print(f"episode style -> {set_episode_style(panels_path, args.style, args.violence)}")
+            args.style = args.violence = None
         stats = run(panels_path, renderer, root, selection, args.redo, args.characters_only,
-                    style=args.style)
+                    style=args.style, violence=args.violence)
     except KeyboardInterrupt:
         print("\nstopped - run again to continue")
         return 1

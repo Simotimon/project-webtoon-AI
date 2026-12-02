@@ -18,14 +18,29 @@ import threading
 from pathlib import Path
 
 from . import __version__, gpu, ollama_ctl, storyboard
-from .story import DEFAULT_MODEL
+from .story import DEFAULT_MODEL, STYLE_LABELS, style_key
 
 ROOT = gpu.PROJECT_ROOT
 OUTPUTS = ROOT / "outputs"
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
-STYLES = {"실사풍 (realistic)": "realistic", "웹툰 만화체 (webtoon)": "webtoon"}
+STYLES = {f"{label} ({k})": k for k, label in STYLE_LABELS.items()}           # one list for 콘티 + 그림
 VIOLENCE = {"암시 연출 (implied)": "implied", "직접 묘사 (direct)": "direct"}
+
+
+def label_for(table: dict, value: str) -> str | None:
+    return next((lbl for lbl, v in table.items() if v == value), None)
+
+
+def episode_settings(episode: str) -> tuple[str | None, str | None]:
+    """(style key, violence) saved in an episode, or (None, None)."""
+    path = output_path(episode)
+    try:
+        import json
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None, None
+    return style_key(data.get("style", "")), data.get("violence")
 
 
 # ---------------------------------------------------------------- pure helpers
@@ -60,18 +75,15 @@ def build_command(novel: str, episode: str, style: str, violence: str, model: st
     return cmd
 
 
-KEEP_STYLE = "콘티 설정 그대로"
-
-
-def draw_style_choices() -> dict[str, str | None]:
-    from .story import STYLE_LABELS
-    return {KEEP_STYLE: None, **{f"{label} ({k})": k for k, label in STYLE_LABELS.items()}}
-
-
-def build_render_command(episode: str, selection: str = "", style: str | None = None) -> list[str]:
+def build_render_command(episode: str, selection: str = "", style: str | None = None,
+                         violence: str | None = None) -> list[str]:
     cmd = [console_python(), "-u", "-m", "webtoon_ai.render", str(output_path(episode))]
     if style:
-        cmd += ["--style", style, "--set-style"]
+        cmd += ["--style", style]
+    if violence:
+        cmd += ["--violence", violence]
+    if style or violence:
+        cmd.append("--set-style")
     if selection.strip():
         cmd += ["--panels", selection.strip(), "--redo"]
     return cmd
@@ -127,8 +139,6 @@ def main() -> int:
     model_var = tk.StringVar(value=DEFAULT_MODEL)
     fresh_var = tk.BooleanVar(value=False)
     redraw_var = tk.StringVar()
-    STYLE_CHOICES = draw_style_choices()
-    draw_style_var = tk.StringVar(value=KEEP_STYLE)
 
     def browse():
         f = filedialog.askopenfilename(title="소설 파일 선택",
@@ -148,12 +158,30 @@ def main() -> int:
     r += 1
     ttk.Label(frm, text="그림체").grid(row=r, column=0, sticky="w", pady=4)
     ttk.Combobox(frm, textvariable=style_var, values=list(STYLES), state="readonly",
-                 width=28).grid(row=r, column=1, sticky="w", padx=6)
+                 width=36).grid(row=r, column=1, sticky="w", padx=6)
     r += 1
     ttk.Label(frm, text="폭력 표현").grid(row=r, column=0, sticky="w", pady=4)
     ttk.Combobox(frm, textvariable=vio_var, values=list(VIOLENCE), state="readonly",
-                 width=28).grid(row=r, column=1, sticky="w", padx=6)
+                 width=36).grid(row=r, column=1, sticky="w", padx=6)
     r += 1
+    settings_note = ttk.Label(frm, text="", foreground="#777")
+    settings_note.grid(row=r, column=1, sticky="w", padx=6)
+    r += 1
+
+    def sync_from_episode(*_):
+        """Show the episode's own settings so drawing never switches them by accident."""
+        key, vio = episode_settings(ep_var.get())
+        if key is None:
+            settings_note.config(text="새 에피소드: 이 설정으로 콘티를 만들어요")
+            return
+        lbl = label_for(STYLES, key)
+        if lbl:
+            style_var.set(lbl)
+        if label_for(VIOLENCE, vio or ""):
+            vio_var.set(label_for(VIOLENCE, vio))
+        settings_note.config(text="이 에피소드의 설정이에요. 바꾸고 그림 그리기를 누르면 그 설정으로 그려요")
+
+    ep_var.trace_add("write", sync_from_episode)
     ttk.Label(frm, text="LLM 모델").grid(row=r, column=0, sticky="w", pady=4)
     ttk.Entry(frm, textvariable=model_var, width=28).grid(row=r, column=1, sticky="w", padx=6)
     r += 1
@@ -212,14 +240,11 @@ def main() -> int:
     ttk.Entry(draw_row, textvariable=redraw_var, width=12).pack(side="left", padx=4)
     ttk.Label(draw_row, text="예: 3,7-9  (비우면 아직 안 그린 컷 전부)", foreground="#777").pack(side="left")
     r += 1
-    ttk.Label(frm, text="그림체").grid(row=r, column=0, sticky="w", pady=(6, 0))
     style_row = ttk.Frame(frm)
     style_row.grid(row=r, column=1, columnspan=2, sticky="w", padx=6, pady=(6, 0))
-    ttk.Combobox(style_row, textvariable=draw_style_var, values=list(STYLE_CHOICES), state="readonly",
-                 width=26).pack(side="left")
     compare_btn = ttk.Button(style_row, text="그림체 비교")
-    compare_btn.pack(side="left", padx=6)
-    ttk.Label(style_row, text="같은 컷 3개를 모든 그림체로 비교 (5080 약 10분 / 5060 Ti 약 20분, 첫 회 SDXL 약 20GB 다운로드)",
+    compare_btn.pack(side="left")
+    ttk.Label(style_row, text="  같은 컷 3개를 모든 그림체로 비교 (5060 Ti 약 20분, 첫 회 SDXL 약 20GB 다운로드)",
               foreground="#777").pack(side="left")
     r += 1
 
@@ -366,8 +391,8 @@ def main() -> int:
         except ValueError as e:
             messagebox.showwarning("Webtoon AI", f"컷 번호를 확인하세요: {e}")
             return
-        begin_render(build_render_command(ep_var.get(), redraw_var.get(),
-                                          STYLE_CHOICES.get(draw_style_var.get())), False)
+        begin_render(build_render_command(ep_var.get(), redraw_var.get(), STYLES[style_var.get()],
+                                          VIOLENCE[vio_var.get()]), False)
 
     def start():
         if state["busy"]:
@@ -408,6 +433,7 @@ def main() -> int:
         log("NVIDIA 그래픽카드를 못 찾았어요. 드라이버를 확인하세요.")
     if not ollama_ctl.find_ollama():
         log("Ollama가 설치돼 있지 않아요. Install.bat을 다시 실행하세요.")
+    sync_from_episode()
     log("소설 파일을 고르고 ▶ 시작을 누르세요.")
     pump()
     root.mainloop()

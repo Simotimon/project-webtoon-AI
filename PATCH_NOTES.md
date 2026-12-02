@@ -2,6 +2,17 @@
 
 All changes are logged here, newest first.
 
+## v0.8.1 — 2026-12-03
+### Changed
+- App: **one** 그림체 box (all 9 styles) instead of two — the top box only had 2 styles and the drawing box was separate. The same 그림체 / 폭력 표현 are used for making the 콘티 and for drawing
+- The boxes follow the episode: typing/choosing an existing episode loads its saved style and violence mode, so drawing never switches them by accident; changing them and pressing 그림 그리기 saves the new choice to the episode
+### Fixed
+- 폭력 표현 only affected the LLM's 콘티, never the drawing, and could not be changed afterwards. Now:
+  - FLUX.2 [klein]: violent panels get "Restrained, non-graphic depiction…" (implied) or "Unflinching, realistic depiction…" (direct)
+  - SDXL: implied adds blood/gore/open wounds/corpse to the negative prompt; direct adds "realistic injuries, blood" to violent panels
+  - `webtoon-render --violence implied|direct` (+ `--set-style` to save it)
+- 1 new test (54 total)
+
 ## v0.8.0 — 2026-12-03
 Second drawing engine: **SDXL**.
 ### Added
