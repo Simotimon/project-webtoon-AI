@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import gpu
-from .story import MAX_REFS, final_prompt, load_json, save_json
+from .story import MAX_REFS, final_prompt, load_json, rebuild_prompts, save_json
 
 MODELS = {
     # name: (Hugging Face repo, steps, guidance, license)
@@ -206,6 +206,7 @@ def run(panels_path: Path, renderer, root: Path, selection: set[int] | None = No
         merged = {c["id"]: c for c in data["characters"]}
         merged.update({c["id"]: c for c in series})
         data["characters"] = list(merged.values())
+    rebuild_prompts(data)                         # latest sheets + prompt rules (overrides kept)
     ep_dir = panels_path.parent
     seeds_path = ep_dir / "images" / "seeds.json"
     seeds = load_json(seeds_path, {})

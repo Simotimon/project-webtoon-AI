@@ -2,6 +2,21 @@
 
 All changes are logged here, newest first.
 
+## v0.6.2 — 2026-12-03
+First real drawing run (152 panels, ~6.5 s/panel on the RTX 5080): characters stayed consistent, but 27 panels (~18%) got AI-drawn speech bubbles with fake text.
+### Fixed
+- Cause: action descriptions about speech ("Do Yoon questions the location of Caldia") plus character names in the prompt — the model painted a bubble and wrote the names into it
+- Prompts are now purely visual (`visual_text`):
+  - character names / aliases / romanizations → "Character N" (or "another person" if not in the panel); leftover family names dropped ("Han Character 1" → "Character 1")
+  - sentences with speech verbs (asks, explains, says, tells, talks, …) → "Character N talks with an expressive face and a natural hand gesture"
+  - quoted text and "Text appears:" title-card text removed
+  - prompts end with "Silent, wordless illustration." instead of mentioning speech bubbles (naming them made them more likely)
+  - generic words (child, soldier, …) are never treated as names
+- On the 152-panel episode: prompts containing names 142 → 0, speech verbs 46 → 0
+- The drawing step rebuilds prompts from the latest sheets before drawing, so fixes apply to existing episodes without re-running the LLM
+- LLM rule: `action` = only what the camera sees, never what is said
+- 4 new tests (43 total)
+
 ## v0.6.1 — 2026-12-02
 ### Fixed
 - 그림 그리기 before re-running `Install.bat` crashed with `No module named 'PIL'` — it now checks the image engine first and says to run `Install.bat` (lists what is missing)

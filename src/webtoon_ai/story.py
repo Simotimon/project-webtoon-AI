@@ -379,7 +379,7 @@ Reply with ONE JSON object only, no other text:
      "location": "short plain English place name like \"village square\"; reuse known names exactly; never ids, codes or \"unknown\"",
      "location_detail": "English visual description of the place, only for a NEW location, otherwise \\"\\"",
      "time_light": "English: time of day, lighting, weather",
-     "action": "English: what happens and the poses",
+     "action": "English, ONLY what the camera sees: poses, gestures, movement, objects. Never what is said or written (that goes in dialogue/narration) and never verbs like asks/explains/says",
      "emotion": "English: facial expressions and mood",
      "narration": "narration box text in the ORIGINAL language, or \\"\\"",
      "dialogue": [{"speaker": "character id", "text": "line in the ORIGINAL language"}]}
@@ -488,6 +488,71 @@ def _article(word: str) -> str:
     return "An" if word[:1].lower() in "aeiou" else "A"
 
 
+_SPEECH = (r"(?:asks?|ask(?:ed|ing)|questions?|questioned|explains?|explained|says?|said|tells?|told|"
+           r"requests?|introduces?(?: (?:himself|herself|themselves))?|reports?|replies|reply|replied|"
+           r"answers?|answered|dismisses|dismissed|mentions?|insists?|argues?|informs?|announces?|"
+           r"shouts?|yells?|whispers?|mutters?|admits?|suggests?|warns?|jokes?|teases?|comments?|"
+           r"remarks?|responds?|confirms?|demands?|orders?|recalls?|describes?|reassures?|promises?|"
+           r"agrees?|objects?|protests?|complains?|calls? out|speaks?|speaking|talks?|talking|chats?|chatting|"
+           r"discuss(?:es|ed|ing)?|converses?|conversing|negotiates?|briefs?|briefing|lectures?)")
+_SPEECH_RE = re.compile(rf"\b{_SPEECH}\b", re.I)
+
+
+def _name_variants(c: dict) -> list[str]:
+    out = [c.get("name", "")] + _as_list(c.get("aliases"))
+    out += [c["id"].replace("_", " "), c["id"].replace("_", "-"), c["id"]]
+    out += _name_tokens_raw(c)
+    return sorted({v.strip() for v in out if isinstance(v, str) and v.strip()
+                   and (len(v.strip()) >= 2 or _HANGUL.search(v))}, key=len, reverse=True)
+
+
+_GENERIC_WORDS = {"unnamed", "unknown", "child", "kid", "boy", "girl", "man", "woman", "old", "young",
+                  "little", "soldier", "guard", "officer", "doctor", "nurse", "driver", "the", "and",
+                  "mr", "mrs", "ms", "sir", "team", "leader", "captain", "chief"}
+
+
+def _name_tokens_raw(c: dict) -> list[str]:
+    words = []
+    for src in [c.get("name", "")] + _as_list(c.get("aliases")):
+        if isinstance(src, str):
+            words += src.split()
+    words += re.split(r"[_\-]+", c["id"])
+    return [w for w in words if (_HANGUL.search(w) or len(w) >= 3) and w.lower() not in _GENERIC_WORDS]
+
+
+def visual_text(text: str, panel_chars: list[dict], other_chars: list[dict]) -> str:
+    """Turn an action description into something purely visual for the image
+    model: names -> "Character N", quotes and speech content removed.
+    Names and quoted words otherwise get painted as text / speech bubbles."""
+    if not text:
+        return ""
+    text = re.sub(r"[\"“”][^\"“”]*[\"“”]", "", text)            # quoted speech / signs
+    text = re.sub(r"(?<![a-z])'[^']{2,}'", "", text)
+    for i, c in enumerate(panel_chars, 1):
+        for v in _name_variants(c):
+            text = re.sub(rf"(?<![\w가-힣]){re.escape(v)}(?![\w가-힣])", f"Character {i}", text, flags=re.I)
+    for c in other_chars:
+        for v in _name_variants(c):
+            text = re.sub(rf"(?<![\w가-힣]){re.escape(v)}(?![\w가-힣])", "another person", text, flags=re.I)
+    text = re.sub(r"(Character \d)(?:\s+Character \d)+", r"\1", text)
+    # a leftover family name right before a replaced name: "Han Character 1" -> "Character 1"
+    text = re.sub(r"\b(?!(?:The|A|An|Then|When|As|While|And|But|With|Behind|Near|Suddenly|Meanwhile)\b)"
+                  r"[A-Z][a-z]{1,10}\s+(Character \d)", r"\1", text)
+    out = []
+    for sent in re.split(r"(?<=[.!?;])\s+", text):
+        m = _SPEECH_RE.search(sent)
+        if m:
+            subj = sent[:m.start()].strip(" ,")
+            subj = subj if subj and len(subj.split()) <= 4 else "A character"
+            sent = f"{subj} talks with an expressive face and a natural hand gesture"
+        sent = sent.strip()
+        if sent.endswith(":"):                  # "Text appears:" (its quote was removed)
+            continue
+        sent = sent.rstrip(".!?;")
+        out.append(sent[:1].upper() + sent[1:])
+    return ". ".join(s for s in out if s)
+
+
 def build_prompt(panel: dict, characters: dict[str, dict], locations: dict[str, dict],
                  style: str = DEFAULT_STYLE) -> str:
     """Natural-language prompt (FLUX.2 follows sentences better than tag lists).
@@ -499,10 +564,13 @@ def build_prompt(panel: dict, characters: dict[str, dict], locations: dict[str, 
         look = c.get("appearance") or "a person"
         tag = f" (reference image {i})" if i <= MAX_REFS else ""   # the image model takes 4 refs
         parts.append(f"Character {i}{tag}: {look.rstrip('. ')}.")
-    if panel.get("action"):
-        parts.append(panel["action"].rstrip(". ") + ".")
-    if panel.get("emotion"):
-        parts.append(f"Expression and mood: {panel['emotion'].rstrip('. ')}.")
+    others = [c for cid, c in characters.items() if cid not in panel.get("characters", [])]
+    action = visual_text(panel.get("action", ""), refs, others)
+    if action:
+        parts.append(action.rstrip(". ") + ".")
+    emotion = visual_text(panel.get("emotion", ""), refs, others)
+    if emotion:
+        parts.append(f"Expression and mood: {emotion.rstrip('. ')}.")
     loc = locations.get(panel.get("location", ""))
     setting = []
     if loc:
@@ -513,7 +581,7 @@ def build_prompt(panel: dict, characters: dict[str, dict], locations: dict[str, 
         setting.append(panel["time_light"].rstrip(". "))
     if setting:
         parts.append(f"Setting: {'; '.join(setting)}.")
-    parts.append("Clean artwork without any lettering or speech bubbles.")
+    parts.append("Silent, wordless illustration.")
     return " ".join(parts)
 
 

@@ -192,6 +192,43 @@ class RepairTests(unittest.TestCase):
         self.assertIn("a burnt barn", p["prompt"])
 
 
+class VisualPromptTests(unittest.TestCase):
+    """Names and speech in prompts make the image model paint text bubbles."""
+    DY = {"id": "do_yoon", "name": "Do Yoon", "aliases": []}
+    REN = {"id": "marcus_ren", "name": "마커스 렌", "aliases": []}
+    KID = {"id": "unnamed_child", "name": "Unnamed Child", "aliases": []}
+
+    def v(self, text, inside, outside=()):
+        return story.visual_text(text, list(inside), list(outside))
+
+    def test_speech_becomes_gesture(self):
+        self.assertEqual(self.v("Do Yoon questions the location of Caldia.", [self.DY]),
+                         "Character 1 talks with an expressive face and a natural hand gesture")
+        out = self.v("Marcus Ren explains that Do Yoon has a good eye.", [self.REN], [self.DY])
+        self.assertNotIn("Do Yoon", out)
+        self.assertNotIn("explains", out)
+
+    def test_names_quotes_titles(self):
+        self.assertEqual(self.v("Han Do-yoon stands behind a burning SUV.", [self.DY]),
+                         "Character 1 stands behind a burning SUV")
+        self.assertIn("Character 1’s face", self.v("Close-up of 렌’s face.", [self.REN]))
+        self.assertEqual(self.v("Text appears: 'Part 2 Preview'", []), "")
+        self.assertNotIn("move out", self.v('Do-yoon points. He shouts "move out".', [self.DY]))
+        self.assertEqual(self.v("Do Yoon talks to another person.", [], [self.DY]),
+                         "Another person talks with an expressive face and a natural hand gesture")
+
+    def test_generic_words_are_not_names(self):
+        self.assertIn("a child", self.v("Do Yoon carries a child.", [self.DY], [self.KID]))
+
+    def test_prompt_has_no_bubble_words(self):
+        p = {"shot": "medium", "characters": ["do_yoon"], "action": "Do Yoon asks about the plan.",
+             "emotion": "curious"}
+        prompt = story.build_prompt(p, {"do_yoon": dict(self.DY, appearance="man")}, {})
+        for word in ("speech bubble", "lettering", "Do Yoon", "asks"):
+            self.assertNotIn(word, prompt)
+        self.assertTrue(prompt.endswith("Silent, wordless illustration."))
+
+
 class CliTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
