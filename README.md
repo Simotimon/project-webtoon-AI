@@ -1,6 +1,6 @@
 # project-webtoon-AI
 
-A local AI pipeline that turns **novel text** into a near-photorealistic, vertical-scroll **anti-war webtoon** episode — panels, consistent characters, speech bubbles, and a final stitched strip — running on a single consumer GPU (RTX 5080, 16 GB VRAM).
+A local AI pipeline that turns **novel text** into a near-photorealistic, vertical-scroll **anti-war webtoon** episode — panels, consistent characters, speech bubbles, and a final stitched strip — running fully locally on two consumer GPUs: **RTX 5060 Ti 16 GB** for the LLM and **RTX 5080 16 GB** for image generation (a single 16 GB GPU also works, just slower).
 
 **Local only:** no cloud servers, no paid APIs. Internet is used only once to download model weights; after that everything runs offline on your PC.
 
@@ -33,7 +33,7 @@ novel.txt
 [1] Novel → Panels      LLM adapts the text into panels       ✅ story.py
    │                    (shot, characters, location, action, narration, dialogue)
    │                    + characters.json / locations.json (series sheets)
-   │                    → review / edit here; LLM is unloaded from VRAM
+   │                    → review / edit here          [GPU: 5060 Ti]
    ▼
 [2] Character Sheets    one reference sheet per character
    │
@@ -61,7 +61,7 @@ outputs/episode_01.png
 
 Optional: train a per-character **LoRA** (e.g. with ai-toolkit) once a main character is locked in, for the strongest consistency over many episodes.
 
-> VRAM: Gemma 3 and FLUX.2 cannot sit in 16 GB together — the LLM is unloaded before image generation.
+> GPUs: Gemma 3 runs on the 5060 Ti and FLUX.2 on the 5080, so both stay loaded and can run at the same time. On a single 16 GB GPU they don't fit together — the LLM is unloaded before image generation instead. See *Two-GPU setup*.
 >
 > License: FLUX.2 [dev] is **non-commercial** by default. Gemma 3 allows commercial use under the Gemma Terms of Use.
 
@@ -98,6 +98,26 @@ python -m venv .venv
 pip install -e .
 ```
 
+### Two-GPU setup (5060 Ti + 5080)
+
+Gemma (stage 1) runs on the **5060 Ti**, FLUX.2 (stages 2–3) on the **5080**.
+
+```powershell
+# once: tell webtoon-story the LLM has its own GPU (keeps Gemma loaded between runs)
+setx WEBTOON_SEPARATE_GPUS 1
+
+# every session: start Ollama pinned to the 5060 Ti (keep this window open)
+.\scripts\start-ollama-5060ti.ps1
+```
+
+- If Windows blocks the script: `powershell -ExecutionPolicy Bypass -File .\scripts\start-ollama-5060ti.ps1`
+- The script finds the 5060 Ti by name, closes the Ollama tray app, and starts `ollama serve` with `CUDA_VISIBLE_DEVICES` set to that card's UUID — for that window only.
+- **Don't** set `CUDA_VISIBLE_DEVICES` system-wide: Python/FLUX.2 would read it too and lose the 5080.
+- Check it worked: while a run is going, `nvidia-smi` should show `ollama` on the 5060 Ti only.
+- The image stages will get a `--gpu` option defaulting to the 5080.
+- Note: anything else using Ollama on the 5060 Ti at the same time shares its 16 GB.
+- LM Studio instead of Ollama: pick the 5060 Ti in its GPU settings.
+
 ### [1] Novel → panels
 
 ```powershell
@@ -110,7 +130,7 @@ webtoon-story novel.txt -o outputs/ep01/panels.json
 - An existing finished `panels.json` is never overwritten by accident. Use `--fresh` to regenerate it.
 - After editing panels or sheets, rebuild prompts:
   `webtoon-story outputs/ep01/panels.json --rebuild`
-- The Gemma model is unloaded from VRAM when the run ends (`--keep-loaded` to skip).
+- Two-GPU setup: Gemma stays loaded on the 5060 Ti. Single GPU: it is unloaded when the run ends so FLUX.2 gets the VRAM (`--keep-loaded` / `--unload` to override).
 - Look: `--style realistic|webtoon|"your own style"`, `--violence implied|direct` (see *Look & tone*). Switch the style of an existing episode with `--rebuild --style webtoon`.
 - Options: `--model`, `--ctx` (context size, default 8192), `--chunk-chars` (default 2500),
   `--backend openai --base-url http://localhost:1234/v1` for LM Studio.
@@ -147,6 +167,7 @@ Every change is logged in [PATCH_NOTES.md](PATCH_NOTES.md).
 
 ## Requirements (target)
 
-- Windows 11, NVIDIA RTX 5080 (16 GB), CUDA 12.8+
+- Windows 11, NVIDIA RTX 5060 Ti 16 GB (LLM) + RTX 5080 16 GB (images), CUDA 12.8+
+  - single-GPU fallback: any 16 GB RTX card (FLUX.2 noticeably slower on a 5060 Ti)
 - Python 3.13
 - PyTorch (CUDA build), diffusers, transformers, accelerate, Pillow

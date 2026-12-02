@@ -191,6 +191,24 @@ class CliTests(unittest.TestCase):
         data = json.loads(self.out.read_text(encoding="utf-8"))
         self.assertTrue(data["panels"][0]["prompt"].startswith("Korean webtoon style"))
 
+    def test_unload_default_follows_env(self):
+        import os
+        calls = []
+        story.make_ollama_llm = lambda *a, **k: (
+            lambda s, u: reply([MINSU], [{"characters": ["minsu"], "action": "a"}]))
+        story.unload_ollama = lambda *a: calls.append("unload")
+        old = os.environ.pop(story.SEPARATE_GPUS_ENV, None)
+        try:
+            self.assertEqual(self.cli(), 0)
+            os.environ[story.SEPARATE_GPUS_ENV] = "1"
+            self.assertEqual(self.cli("--fresh"), 0)
+            self.assertEqual(self.cli("--fresh", "--unload"), 0)
+        finally:
+            os.environ.pop(story.SEPARATE_GPUS_ENV, None)
+            if old is not None:
+                os.environ[story.SEPARATE_GPUS_ENV] = old
+        self.assertEqual(calls, ["unload", "unload"])   # 1st and 3rd run only
+
     def test_rebuild_uses_edited_sheet(self):
         story.make_ollama_llm = lambda *a, **k: (
             lambda s, u: reply([MINSU], [{"characters": ["minsu"], "action": "a"}]))

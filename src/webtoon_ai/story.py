@@ -49,6 +49,9 @@ STYLE_PRESETS = {
     "webtoon": "Korean webtoon style, clean line art, cel shading, vivid colors",
 }
 DEFAULT_STYLE = STYLE_PRESETS["realistic"]
+# Two-GPU setup (Gemma on the 5060 Ti, FLUX.2 on the 5080): set this
+# environment variable to 1 once, and the LLM stays loaded after a run.
+SEPARATE_GPUS_ENV = "WEBTOON_SEPARATE_GPUS"
 VIOLENCE_MODES = ["implied", "direct"]
 DEFAULT_VIOLENCE = "implied"
 CHUNK_CHARS = 2500          # novel characters per LLM call
@@ -552,7 +555,12 @@ def main(argv=None) -> int:
     ap.add_argument("--violence", choices=VIOLENCE_MODES, default=DEFAULT_VIOLENCE,
                     help="implied: show horror through aftermath/symbols (default); direct: realistic on-panel")
     ap.add_argument("--fresh", action="store_true", help="overwrite an existing output instead of resuming")
-    ap.add_argument("--keep-loaded", action="store_true", help="do not unload the Ollama model at the end")
+    separate = os.environ.get(SEPARATE_GPUS_ENV, "").strip().lower() in ("1", "true", "yes")
+    ap.add_argument("--keep-loaded", dest="keep_loaded", action="store_true", default=separate,
+                    help=f"do not unload the Ollama model at the end "
+                         f"(default when {SEPARATE_GPUS_ENV}=1, i.e. LLM on its own GPU)")
+    ap.add_argument("--unload", dest="keep_loaded", action="store_false",
+                    help="unload the Ollama model at the end (default on a single GPU)")
     ap.add_argument("--rebuild", action="store_true",
                     help="only rebuild prompts in an edited panels JSON (input = that JSON)")
     args = ap.parse_args(argv)

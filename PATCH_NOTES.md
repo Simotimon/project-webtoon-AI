@@ -2,6 +2,18 @@
 
 All changes are logged here, newest first.
 
+## v0.4.1 — 2026-12-02
+Two-GPU setup: **RTX 5060 Ti 16 GB → LLM (Gemma 3)**, **RTX 5080 16 GB → images (FLUX.2)**.
+### Added
+- `scripts/start-ollama-5060ti.ps1` — starts Ollama pinned to the 5060 Ti (found by name, pinned by UUID, set for that window only); `-GpuName` to pick another card
+- `WEBTOON_SEPARATE_GPUS=1` environment variable → Gemma stays loaded after a run (no unload/reload between episodes)
+- `--unload` flag (opposite of `--keep-loaded`)
+- README: "Two-GPU setup" section
+- 1 new test (14 total)
+### Changed
+- Target hardware: single RTX 5080 → RTX 5060 Ti (LLM) + RTX 5080 (images); single 16 GB GPU still supported
+- Image stages (not built yet) planned with a `--gpu` option, default 5080
+
 ## v0.4.0 — 2026-12-02
 Retargeted to a **near-photorealistic anti-war webtoon**.
 ### Added
