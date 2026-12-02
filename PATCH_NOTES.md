@@ -2,6 +2,15 @@
 
 All changes are logged here, newest first.
 
+## v0.8.2 — 2026-12-03
+### Added
+- **Character names always in Hangul** (`hangulize_names`): English names become Hangul, the old spelling stays as an alias (so "Do-yoon", "Do Yoon" in the text still match)
+  - a Hangul alias is used when there is one (`Unnamed Child` + alias `아이` → `아이`)
+  - otherwise Gemma transliterates: foreign names by sound (Edmund Keil → 에드먼드 케일), romanized Korean names to the real name (Han Do-yoon → 한도윤), descriptions to short Korean (Unnamed Child → 이름 없는 아이)
+  - runs automatically after every chunk of a new 콘티
+- 콘티 고치기 does it too (uses Gemma when Ollama is running) and writes the Hangul names back to `characters/characters.json` so they stick for every episode; the report lists renamed and still-English names
+- 4 new tests (58 total)
+
 ## v0.8.1 — 2026-12-03
 ### Changed
 - App: **one** 그림체 box (all 9 styles) instead of two — the top box only had 2 styles and the drawing box was separate. The same 그림체 / 폭력 표현 are used for making the 콘티 and for drawing

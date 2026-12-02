@@ -326,6 +326,60 @@ def find_mentions(text: str, lookup: dict[str, str]) -> list[str]:
     return found
 
 
+HANGUL_NAMES_SYSTEM = (
+    "Write each person's name in Korean Hangul exactly as a Korean novel or webtoon would print it. "
+    "Transliterate foreign names by sound (Diego Barrella -> 디에고 바렐라, Edmund Keil -> 에드먼드 케일); "
+    "for Korean names written in Latin letters use the real Korean name (Han Do-yoon -> 한도윤). "
+    "Descriptions instead of names become short Korean descriptions (Unnamed Child -> 이름 없는 아이). "
+    'Reply with JSON only: {"names": {"<original>": "<Hangul>"}}')
+
+
+def _has_hangul(s) -> bool:
+    return isinstance(s, str) and bool(_HANGUL.search(s))
+
+
+def hangulize_names(characters: list[dict], llm: LLMFn | None = None, log=print) -> list[str]:
+    """Every character name in Hangul; the old spelling is kept as an alias.
+    Uses a Hangul alias when there is one, otherwise asks the LLM (if given).
+    Returns the names that were changed."""
+    changed = []
+    todo = []
+    for c in characters:
+        name = c.get("name", "")
+        if not name or _has_hangul(name):
+            continue
+        ko = next((a for a in _as_list(c.get("aliases")) if _has_hangul(a)), None)
+        if ko:
+            _rename(c, ko)
+            changed.append(f"{name} -> {ko}")
+        else:
+            todo.append(c)
+    if todo and llm is not None:
+        try:
+            reply = ask_json(llm, HANGUL_NAMES_SYSTEM, json.dumps([c["name"] for c in todo], ensure_ascii=False))
+            names = reply.get("names", reply) if isinstance(reply, dict) else {}
+        except Exception as e:                       # names are cosmetic: never stop the run
+            log(f"  ! could not convert names to Hangul: {e}")
+            names = {}
+        for c in todo:
+            ko = names.get(c["name"]) if isinstance(names, dict) else None
+            if _has_hangul(ko):
+                old = c["name"]
+                _rename(c, ko.strip())
+                changed.append(f"{old} -> {c['name']}")
+    for line in changed:
+        log(f"  이름 한글로: {line}")
+    return changed
+
+
+def _rename(c: dict, new: str) -> None:
+    old = c.get("name", "")
+    aliases = [a for a in _as_list(c.get("aliases")) if a != new]
+    if old and old not in aliases:
+        aliases.append(old)
+    c["name"], c["aliases"] = new, aliases
+
+
 def merge_characters(characters: list[dict], new: list, log=print) -> dict[str, str]:
     """Append genuinely new characters. Returns extra lookups for this reply
     (the LLM's own ids -> final ids), so panels can reference them."""
@@ -669,6 +723,7 @@ def process_chunk(data: dict, chunk: str, llm: LLMFn, log=print) -> int:
         raise RuntimeError("LLM returned no panels for this chunk")
 
     extra = merge_characters(data["characters"], _as_list(reply.get("new_characters")), log)
+    hangulize_names(data["characters"], llm, log)
     lookup = char_lookup(data["characters"])
     lookup.update(extra)
     by_id = {c["id"]: c for c in data["characters"]}
@@ -716,11 +771,12 @@ def _fill_characters(p: dict, lookup: dict[str, str]) -> bool:
     return bool(p["characters"])
 
 
-def repair(data: dict) -> dict:
+def repair(data: dict, llm: LLMFn | None = None) -> dict:
     """Fix a finished panels.json without the LLM: re-link characters and
     speakers by name/alias, fill empty panels from their action text, drop junk
     locations, rebuild prompts. Returns a report."""
     from collections import Counter
+    renamed = hangulize_names(data["characters"], llm, log=lambda *a: None)
     lookup = char_lookup(data["characters"])
     ids = {c["id"] for c in data["characters"]}
     rep_ = {"panels": len(data["panels"]), "speakers_fixed": 0, "characters_fixed": 0,
@@ -765,6 +821,7 @@ def repair(data: dict) -> dict:
             v["name"] = nm
             rep_["locations_renamed"] += 1
     rep_["unresolved"] = dict(unresolved.most_common())
+    rep_["renamed"] = renamed
     rep_["latin_names"] = [c["name"] for c in data["characters"]
                            if c.get("name") and not _HANGUL.search(c["name"])]
     rebuild_prompts(data)
@@ -781,13 +838,16 @@ def format_report(r: dict) -> str:
     if r.get("unresolved"):
         lines.append("  못 찾은 이름 (characters.json의 aliases에 추가하고 다시 고치기):")
         lines += [f"    {k}  x{v}" for k, v in r["unresolved"].items()]
+    if r.get("renamed"):
+        lines.append("  이름 한글로 바꿈: " + ", ".join(r["renamed"]))
     if r.get("latin_names"):
-        lines.append("  영어로 된 이름 (한글로 바꾸고 원래 이름은 aliases에): " + ", ".join(r["latin_names"]))
+        lines.append("  아직 영어인 이름 (characters.json에서 name을 한글로 바꾸고 다시 고치기): "
+                     + ", ".join(r["latin_names"]))
     return "\n".join(lines)
 
 
 def repair_file(path: str | Path, char_path: str | Path | None = None,
-                loc_path: str | Path | None = None) -> dict:
+                loc_path: str | Path | None = None, llm: LLMFn | None = None) -> dict:
     """Repair panels.json in place (first backup: panels.before-repair.json)."""
     path = Path(path)
     data = load_json(path)
@@ -796,8 +856,16 @@ def repair_file(path: str | Path, char_path: str | Path | None = None,
         save_json(backup, data)
     _merge_sheets(data, load_json(Path(char_path)) if char_path else None,
                   load_json(Path(loc_path)) if loc_path else None)
-    report = repair(data)
+    report = repair(data, llm)
     save_json(path, data)
+    if char_path and report.get("renamed"):               # keep the Hangul names in the series sheet
+        sheet_path = Path(char_path)
+        sheet = load_json(sheet_path, [])
+        fixed = {c["id"]: c for c in data["characters"]}
+        for c in sheet:
+            if c.get("id") in fixed:
+                c["name"], c["aliases"] = fixed[c["id"]]["name"], fixed[c["id"]].get("aliases", [])
+        save_json(sheet_path, sheet)
     return report
 
 

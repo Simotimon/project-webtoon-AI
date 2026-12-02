@@ -213,9 +213,14 @@ def main() -> int:
         if state["busy"]:
             return
         try:
-            from .story import format_report, repair_file
+            from .story import format_report, make_ollama_llm, repair_file
+            llm = None
+            if ollama_ctl.is_up():                       # Gemma can turn English names into Hangul
+                llm = make_ollama_llm(ollama_ctl.OLLAMA_URL, model_var.get().strip() or DEFAULT_MODEL)
+            else:
+                log("(Ollama가 꺼져 있어서 영어 이름은 별칭으로만 한글화해요. ▶ 시작 한 번 후 다시 누르면 전부 바뀌어요)")
             report = repair_file(path, ROOT / "characters" / "characters.json",
-                                 ROOT / "characters" / "locations.json")
+                                 ROOT / "characters" / "locations.json", llm)
             log("\n[콘티 고치기]\n" + format_report(report))
             log(f"원본 백업: {path.with_name('panels.before-repair.json')}")
             storyboard.write_storyboard(path)

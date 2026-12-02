@@ -244,6 +244,40 @@ class VisualPromptTests(unittest.TestCase):
         self.assertTrue(prompt.endswith("Silent, wordless illustration."))
 
 
+class HangulNameTests(unittest.TestCase):
+    def test_alias_then_llm(self):
+        chars = [{"id": "child", "name": "Unnamed Child", "aliases": ["아이"]},
+                 {"id": "do_yoon", "name": "Do Yoon", "aliases": []},
+                 {"id": "ren", "name": "마커스 렌", "aliases": []}]
+        seen = []
+
+        def llm(system, user):
+            seen.append(user)
+            return '{"names": {"Do Yoon": "한도윤"}}'
+
+        changed = story.hangulize_names(chars, llm, log=lambda *a: None)
+        self.assertEqual([c["name"] for c in chars], ["아이", "한도윤", "마커스 렌"])
+        self.assertIn("Unnamed Child", chars[0]["aliases"])
+        self.assertIn("Do Yoon", chars[1]["aliases"])
+        self.assertEqual(seen, ['["Do Yoon"]'])                 # only names with no Hangul alias go to the LLM
+        self.assertEqual(len(changed), 2)
+        lk = story.char_lookup(chars)                            # old spellings still resolve
+        self.assertEqual(story.resolve_name("Do-yoon", lk), "do_yoon")
+
+    def test_llm_failure_is_harmless(self):
+        chars = [{"id": "x", "name": "Edmund Keil", "aliases": []}]
+        story.hangulize_names(chars, lambda s, u: "not json", log=lambda *a: None)
+        self.assertEqual(chars[0]["name"], "Edmund Keil")
+
+    def test_run_makes_hangul_names(self):
+        replies = iter([reply([{"id": "dy", "name": "Do Yoon", "appearance": "man"}],
+                              [{"characters": ["dy"], "action": "Do Yoon runs"}]),
+                        '{"names": {"Do Yoon": "한도윤"}}'])
+        data = story.novel_to_panels("x", lambda s, u: next(replies), log=lambda *a: None)
+        self.assertEqual(data["characters"][0]["name"], "한도윤")
+        self.assertEqual(data["panels"][0]["characters"], ["dy"])
+
+
 class CliTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -325,6 +359,18 @@ class CliTests(unittest.TestCase):
         self.assertEqual(story.main([str(self.out), "--repair", "--characters", str(self.chars),
                                      "--locations", str(self.locs)]), 0)
         self.assertTrue(self.out.with_name("panels.before-repair.json").exists())
+
+    def test_repair_renames_and_saves_sheet(self):
+        story.make_ollama_llm = lambda *a, **k: (
+            lambda s, u: reply([{"id": "dy", "name": "Do Yoon", "appearance": "man"}],
+                               [{"characters": ["dy"], "action": "Do Yoon runs"}]))
+        self.assertEqual(self.cli(), 0)                          # LLM gives no Hangul: name stays English
+        r = story.repair_file(self.out, self.chars, self.locs, lambda s, u: '{"names": {"Do Yoon": "한도윤"}}')
+        self.assertEqual(r["renamed"], ["Do Yoon -> 한도윤"])
+        sheet = json.loads(self.chars.read_text(encoding="utf-8"))
+        self.assertEqual(sheet[0]["name"], "한도윤")
+        self.assertIn("Do Yoon", sheet[0]["aliases"])
+        self.assertIn("이름 한글로 바꿈", story.format_report(r))
 
     def test_rebuild_uses_edited_sheet(self):
         story.make_ollama_llm = lambda *a, **k: (
