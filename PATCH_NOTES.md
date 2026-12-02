@@ -2,6 +2,21 @@
 
 All changes are logged here, newest first.
 
+## v0.4.0 — 2026-12-02
+Retargeted to a **near-photorealistic anti-war webtoon**.
+### Added
+- Style presets: `realistic` (new default: cinematic semi-realistic, muted colors, film grain, war-photography atmosphere) and `webtoon` (previous cel-shaded look); `--style` also accepts a custom sentence
+- Anti-war storyboarding rules in the LLM prompt: period-accurate uniforms/gear/vehicles/environments, human cost over spectacle, no glorified violence, no characters modeled on real people
+- `--violence implied|direct`
+  - `implied` (default): horror through aftermath and symbolic close-ups
+  - `direct`: realistic on-panel wounds and casualties, never gratuitous
+- Style and violence mode saved in `panels.json` (kept on resume)
+- `--rebuild --style <preset>` switches the art style of an existing episode without re-running the LLM
+- 3 new tests (13 total)
+### Changed
+- Default style: `Korean webtoon style, clean line art, cel shading` → `realistic` preset
+- `panels.json` format version 2 → 3 (adds `violence`; v2 files still load)
+
 ## v0.3.0 — 2026-11-27
 Code review of `story.py` — bug fixes and robustness.
 ### Fixed

@@ -1,5 +1,8 @@
 """[1] Novel text -> panel list (JSON).
 
+Default setup: near-photorealistic anti-war webtoon (--style realistic,
+--violence implied). Use --style webtoon for classic cel-shaded webtoon art.
+
 Feed in raw novel text. A local LLM running on your own PC (Ollama by
 default, or LM Studio / llama.cpp via an OpenAI-compatible endpoint) adapts it
 into webtoon panels: shot type, characters, location, action, emotion,
@@ -38,7 +41,16 @@ DEFAULT_MODEL = "gemma3:12b"
 DEFAULT_OLLAMA_URL = "http://localhost:11434"
 DEFAULT_OPENAI_URL = "http://localhost:1234/v1"  # LM Studio
 DEFAULT_CTX = 8192          # Ollama context window (its own default is too small)
-DEFAULT_STYLE = "Korean webtoon style, clean line art, cel shading, vivid colors"
+STYLE_PRESETS = {
+    # default: near-photorealistic anti-war webtoon
+    "realistic": ("Cinematic semi-realistic illustration, realistic proportions and anatomy, "
+                  "muted desaturated colors, film grain, dramatic natural lighting, "
+                  "war photography atmosphere"),
+    "webtoon": "Korean webtoon style, clean line art, cel shading, vivid colors",
+}
+DEFAULT_STYLE = STYLE_PRESETS["realistic"]
+VIOLENCE_MODES = ["implied", "direct"]
+DEFAULT_VIOLENCE = "implied"
 CHUNK_CHARS = 2500          # novel characters per LLM call
 MAX_LINES_PER_PANEL = 2
 
@@ -301,7 +313,30 @@ Rules:
 - Keep every story beat and every line of dialogue. You may shorten long lines, but never drop them.
 - Vary the shot types for rhythm.
 - Descriptions in English. Narration and dialogue in the original language of the novel. Never write Chinese.
+
+Realism (this is a near-photorealistic anti-war webtoon):
+- Describe concrete, period-accurate details: uniforms, gear, weapons, vehicles, buildings, weather, dust, smoke, mud, wear and dirt on clothes and faces.
+- The story is anti-war: show the human cost and the fear, grief and exhaustion of soldiers and civilians. Never make violence look heroic, cool or glamorous.
+- Do not model any character on a real, identifiable person. Real places and historical events are fine.
+VIOLENCE_RULE
 """.replace("SHOT_TYPES", json.dumps(SHOT_TYPES))
+
+VIOLENCE_RULES = {
+    "implied": ("- Violence: imply rather than show. Put deaths and wounds off-panel or in shadow, and show the horror "
+                "through aftermath and symbols: an empty boot, a dropped photo, a bloodstained letter, a trembling hand, "
+                "a face reacting. Use close-ups on these details."),
+    "direct": ("- Violence: show it truthfully. Wounds, blood and casualties may be on-panel and realistic, but every "
+               "such panel must serve the story's anti-war message; no lingering, no gore for its own sake."),
+}
+
+
+def panel_system(violence: str = DEFAULT_VIOLENCE) -> str:
+    return PANEL_SYSTEM.replace("VIOLENCE_RULE", VIOLENCE_RULES.get(violence, VIOLENCE_RULES[DEFAULT_VIOLENCE]))
+
+
+def resolve_style(style: str) -> str:
+    """A preset name (realistic / webtoon) or a custom style sentence."""
+    return STYLE_PRESETS.get(style.strip().lower(), style)
 
 
 def _panel_summary(panel: dict, data: dict) -> str:
@@ -407,8 +442,8 @@ def final_prompt(panel: dict) -> str:
 # ------------------------------------------------------------------------ core
 
 def new_state(characters: list[dict] | None = None, locations: dict | None = None,
-              style: str = DEFAULT_STYLE) -> dict:
-    return {"version": 2, "style": style,
+              style: str = DEFAULT_STYLE, violence: str = DEFAULT_VIOLENCE) -> dict:
+    return {"version": 3, "style": resolve_style(style), "violence": violence,
             "characters": [dict(c) for c in characters or []],
             "locations": dict(locations or {}),
             "panels": [],
@@ -418,7 +453,8 @@ def new_state(characters: list[dict] | None = None, locations: dict | None = Non
 def process_chunk(data: dict, chunk: str, llm: LLMFn, log=print) -> int:
     """Adapt one chunk; append its panels to data. Returns panels added."""
     for attempt in range(2):
-        reply = ask_json(llm, PANEL_SYSTEM, build_user_message(data, chunk))
+        reply = ask_json(llm, panel_system(data.get("violence", DEFAULT_VIOLENCE)),
+                         build_user_message(data, chunk))
         if isinstance(reply, list):
             reply = {"panels": reply}
         raws = [r for r in _as_list(reply.get("panels")) if isinstance(r, dict)]
@@ -457,9 +493,10 @@ def process_chunks(data: dict, chunks: list[str], llm: LLMFn, log=print,
 
 def novel_to_panels(text: str, llm: LLMFn, characters: list[dict] | None = None,
                     locations: dict | None = None, style: str = DEFAULT_STYLE,
-                    chunk_chars: int = CHUNK_CHARS, log=print) -> dict:
+                    chunk_chars: int = CHUNK_CHARS, violence: str = DEFAULT_VIOLENCE,
+                    log=print) -> dict:
     """One-shot API (no files): novel text -> panel data."""
-    data = new_state(characters, locations, style)
+    data = new_state(characters, locations, style, violence)
     return process_chunks(data, chunk_text(text, chunk_chars), llm, log)
 
 
@@ -510,7 +547,10 @@ def main(argv=None) -> int:
                     help=f"default: {DEFAULT_OLLAMA_URL} (ollama) / {DEFAULT_OPENAI_URL} (openai)")
     ap.add_argument("--ctx", type=int, default=DEFAULT_CTX, help="Ollama context size")
     ap.add_argument("--chunk-chars", type=int, default=CHUNK_CHARS)
-    ap.add_argument("--style", default=DEFAULT_STYLE)
+    ap.add_argument("--style", default="realistic",
+                    help="preset (realistic, webtoon) or your own style sentence; default: realistic")
+    ap.add_argument("--violence", choices=VIOLENCE_MODES, default=DEFAULT_VIOLENCE,
+                    help="implied: show horror through aftermath/symbols (default); direct: realistic on-panel")
     ap.add_argument("--fresh", action="store_true", help="overwrite an existing output instead of resuming")
     ap.add_argument("--keep-loaded", action="store_true", help="do not unload the Ollama model at the end")
     ap.add_argument("--rebuild", action="store_true",
@@ -522,6 +562,8 @@ def main(argv=None) -> int:
     if args.rebuild:
         path = Path(args.input)
         data = load_json(path)
+        if "--style" in (argv if argv is not None else sys.argv):
+            data["style"] = resolve_style(args.style)
         _merge_sheets(data, load_json(char_path), load_json(loc_path))
         save_json(path, rebuild_prompts(data))
         print(f"prompts rebuilt: {path}")
@@ -545,7 +587,7 @@ def main(argv=None) -> int:
                   f"or --rebuild after editing it, or pick another -o.")
             return 1
     if data is None:
-        data = new_state(load_json(char_path, []), load_json(loc_path, {}), args.style)
+        data = new_state(load_json(char_path, []), load_json(loc_path, {}), args.style, args.violence)
         data["progress"].update(source_sha1=sha, chunk_chars=args.chunk_chars)
 
     base_url = args.base_url or (DEFAULT_OLLAMA_URL if args.backend == "ollama" else DEFAULT_OPENAI_URL)

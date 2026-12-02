@@ -115,6 +115,27 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(story.final_prompt(p), "my own prompt")
 
 
+class StyleViolenceTests(unittest.TestCase):
+    def test_presets_and_custom_style(self):
+        self.assertEqual(story.resolve_style("Webtoon"), story.STYLE_PRESETS["webtoon"])
+        self.assertEqual(story.resolve_style("oil painting"), "oil painting")
+        self.assertIn("semi-realistic", story.DEFAULT_STYLE)
+
+    def test_violence_rule_reaches_llm(self):
+        seen = []
+
+        def llm(system, user):
+            seen.append(system)
+            return reply([MINSU], [{"characters": ["minsu"], "action": "a"}])
+
+        story.novel_to_panels("x", llm, log=lambda *a: None)
+        story.novel_to_panels("x", llm, violence="direct", log=lambda *a: None)
+        self.assertIn("imply rather than show", seen[0])
+        self.assertIn("show it truthfully", seen[1])
+        self.assertIn("anti-war", seen[0])
+        self.assertNotIn("VIOLENCE_RULE", seen[0])
+
+
 class CliTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -157,6 +178,18 @@ class CliTests(unittest.TestCase):
 
         self.assertEqual(self.cli(), 1)                          # finished file is protected
         self.assertEqual(self.cli("--fresh"), 0)
+
+    def test_style_preset_saved_and_rebuild_switch(self):
+        story.make_ollama_llm = lambda *a, **k: (
+            lambda s, u: reply([MINSU], [{"characters": ["minsu"], "action": "a"}]))
+        self.assertEqual(self.cli("--violence", "direct"), 0)
+        data = json.loads(self.out.read_text(encoding="utf-8"))
+        self.assertEqual(data["violence"], "direct")
+        self.assertTrue(data["panels"][0]["prompt"].startswith("Cinematic semi-realistic"))
+        story.main([str(self.out), "--rebuild", "--style", "webtoon",
+                    "--characters", str(self.chars), "--locations", str(self.locs)])
+        data = json.loads(self.out.read_text(encoding="utf-8"))
+        self.assertTrue(data["panels"][0]["prompt"].startswith("Korean webtoon style"))
 
     def test_rebuild_uses_edited_sheet(self):
         story.make_ollama_llm = lambda *a, **k: (

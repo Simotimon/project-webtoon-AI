@@ -1,10 +1,18 @@
 # project-webtoon-AI
 
-A local AI pipeline that turns **novel text** into a vertical-scroll webtoon episode — panels, consistent characters, speech bubbles, and a final stitched strip — running on a single consumer GPU (RTX 5080, 16 GB VRAM).
+A local AI pipeline that turns **novel text** into a near-photorealistic, vertical-scroll **anti-war webtoon** episode — panels, consistent characters, speech bubbles, and a final stitched strip — running on a single consumer GPU (RTX 5080, 16 GB VRAM).
 
 **Local only:** no cloud servers, no paid APIs. Internet is used only once to download model weights; after that everything runs offline on your PC.
 
 > Status: **early development** — stage [1] done. See [PATCH_NOTES.md](PATCH_NOTES.md).
+
+## Look & tone
+
+- **Default style:** cinematic semi-realistic illustration — realistic anatomy, muted desaturated colors, film grain, war-photography atmosphere (`--style realistic`). Classic cel-shaded webtoon art is still available (`--style webtoon`), or pass your own style sentence.
+- **Anti-war storyboarding rules** for the LLM: period-accurate uniforms, gear, vehicles and environments; show the human cost (fear, grief, exhaustion); never make violence look heroic or glamorous; no characters modeled on real, identifiable people.
+- **Violence mode:**
+  - `--violence implied` (default) — horror shown through aftermath and symbols (an empty boot, a bloodstained letter, a trembling hand). Strongest emotionally, and what FLUX.2 draws best.
+  - `--violence direct` — wounds and casualties on-panel, realistic but never gratuitous. Graphic detail may need a LoRA, since base FLUX.2 tends to soften it.
 
 ## How it works
 
@@ -103,7 +111,8 @@ webtoon-story novel.txt -o outputs/ep01/panels.json
 - After editing panels or sheets, rebuild prompts:
   `webtoon-story outputs/ep01/panels.json --rebuild`
 - The Gemma model is unloaded from VRAM when the run ends (`--keep-loaded` to skip).
-- Options: `--model`, `--ctx` (context size, default 8192), `--chunk-chars` (default 2500), `--style`,
+- Look: `--style realistic|webtoon|"your own style"`, `--violence implied|direct` (see *Look & tone*). Switch the style of an existing episode with `--rebuild --style webtoon`.
+- Options: `--model`, `--ctx` (context size, default 8192), `--chunk-chars` (default 2500),
   `--backend openai --base-url http://localhost:1234/v1` for LM Studio.
 
 Panel format:
@@ -119,7 +128,7 @@ Panel format:
   "emotion": "shocked",
   "narration": "",
   "dialogue": [{"speaker": "minsu", "text": "뭐라고?"}],
-  "prompt": "Korean webtoon style, ... A close-up shot. Character 1 (reference image 1): 20-year-old man, short black hair, school uniform. Turns around quickly. Expression and mood: shocked. Setting: school rooftop, rusty railings and a water tank; dusk, light rain. Clean artwork without any lettering or speech bubbles.",
+  "prompt": "Cinematic semi-realistic illustration, ... A close-up shot. Character 1 (reference image 1): 20-year-old man, short black hair, school uniform. Turns around quickly. Expression and mood: shocked. Setting: school rooftop, rusty railings and a water tank; dusk, light rain. Clean artwork without any lettering or speech bubbles.",
   "prompt_override": null
 }
 ```
