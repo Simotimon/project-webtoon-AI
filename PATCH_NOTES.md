@@ -2,6 +2,12 @@
 
 All changes are logged here, newest first.
 
+## v0.4.2 — 2026-12-02
+### Fixed
+- `start-ollama-5060ti.ps1`: "nvidia-smi not found" on PCs where `nvidia-smi.exe` is not in PATH — now also searches System32, `Program Files\NVIDIA Corporation\NVSMI` and the driver store; if still missing, lists the GPUs Windows sees
+### Docs
+- README: unblock downloaded files with `Get-ChildItem -Recurse | Unblock-File` if Windows says the script is "not digitally signed"
+
 ## v0.4.1 — 2026-12-02
 Two-GPU setup: **RTX 5060 Ti 16 GB → LLM (Gemma 3)**, **RTX 5080 16 GB → images (FLUX.2)**.
 ### Added

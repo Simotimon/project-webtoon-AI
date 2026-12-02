@@ -110,6 +110,7 @@ setx WEBTOON_SEPARATE_GPUS 1
 .\scripts\start-ollama-5060ti.ps1
 ```
 
+- If Windows says the script is "not digitally signed" (downloaded zip): run `Get-ChildItem -Recurse | Unblock-File` once in the project folder.
 - If Windows blocks the script: `powershell -ExecutionPolicy Bypass -File .\scripts\start-ollama-5060ti.ps1`
 - The script finds the 5060 Ti by name, closes the Ollama tray app, and starts `ollama serve` with `CUDA_VISIBLE_DEVICES` set to that card's UUID — for that window only.
 - **Don't** set `CUDA_VISIBLE_DEVICES` system-wide: Python/FLUX.2 would read it too and lose the 5080.

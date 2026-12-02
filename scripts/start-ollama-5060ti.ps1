@@ -14,8 +14,21 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-if (-not (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) {
-    Write-Error "nvidia-smi not found. Install / update the NVIDIA driver."
+# nvidia-smi is in PATH on most drivers, but older installs keep it elsewhere.
+$smi = (Get-Command nvidia-smi -ErrorAction SilentlyContinue).Source
+if (-not $smi) {
+    $candidates = @(
+        "$env:SystemRoot\System32\nvidia-smi.exe",
+        "$env:ProgramFiles\NVIDIA Corporation\NVSMI\nvidia-smi.exe"
+    )
+    $candidates += Get-ChildItem "$env:SystemRoot\System32\DriverStore\FileRepository\nv*" `
+        -Filter nvidia-smi.exe -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+    $smi = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+}
+if (-not $smi) {
+    Write-Host "nvidia-smi not found. GPUs Windows sees:" -ForegroundColor Red
+    Get-CimInstance Win32_VideoController | ForEach-Object { Write-Host "  $($_.Name)  (driver $($_.DriverVersion))" }
+    Write-Host "Install / update the NVIDIA driver from https://www.nvidia.com/drivers, then try again."
     exit 1
 }
 if (-not (Get-Command ollama -ErrorAction SilentlyContinue)) {
@@ -24,7 +37,7 @@ if (-not (Get-Command ollama -ErrorAction SilentlyContinue)) {
 }
 
 # index, name, uuid of every GPU
-$gpus = nvidia-smi --query-gpu=index,name,uuid --format=csv,noheader
+$gpus = & $smi --query-gpu=index,name,uuid --format=csv,noheader
 $match = $gpus | Where-Object { $_ -like "*$GpuName*" } | Select-Object -First 1
 if (-not $match) {
     Write-Host "No GPU matching '$GpuName'. GPUs found:" -ForegroundColor Red
