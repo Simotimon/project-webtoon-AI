@@ -249,7 +249,21 @@ def run(panels_path: Path, renderer, root: Path, selection: set[int] | None = No
 
 # ------------------------------------------------------------------ cli
 
+def missing_packages() -> list[str]:
+    """Image-engine packages that are not installed in this Python."""
+    import importlib.util
+    need = {"torch": "torch", "diffusers": "diffusers", "transformers": "transformers",
+            "accelerate": "accelerate", "PIL": "Pillow"}
+    return [pkg for mod, pkg in need.items() if importlib.util.find_spec(mod) is None]
+
+
 def main(argv=None) -> int:
+    missing = missing_packages()
+    if missing:
+        print("그림 엔진이 아직 설치되지 않았어요 (없음: " + ", ".join(missing) + ").")
+        print("-> 프로젝트 폴더의 Install.bat을 다시 실행하세요. 그림 엔진(약 3GB)과 그림 모델(약 16GB)을 받아요.")
+        print("   다 끝나면 앱을 껐다 켜고 다시 '그림 그리기'를 누르세요.")
+        return 3
     ap = argparse.ArgumentParser(prog="webtoon-render", description="Draw character portraits and panels")
     ap.add_argument("panels", help="outputs/<episode>/panels.json")
     ap.add_argument("--panels", dest="selection", default=None, help="only these panels, e.g. 3,7-9")

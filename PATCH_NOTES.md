@@ -2,6 +2,11 @@
 
 All changes are logged here, newest first.
 
+## v0.6.1 — 2026-12-02
+### Fixed
+- 그림 그리기 before re-running `Install.bat` crashed with `No module named 'PIL'` — it now checks the image engine first and says to run `Install.bat` (lists what is missing)
+- 1 new test (39 total)
+
 ## v0.6.0 — 2026-12-02
 Stages [2] and [3]: drawing.
 ### Changed — image model

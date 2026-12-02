@@ -116,6 +116,19 @@ class RenderTests(unittest.TestCase):
             self.assertLessEqual(w * h, 1024 * 1024 + 2048)
         self.assertEqual(render.prepare_ref(Image.new("RGB", (768, 1024))).size, (768, 1024))
 
+    def test_missing_packages_message(self):
+        import io, contextlib
+        orig = render.missing_packages
+        render.missing_packages = lambda: ["torch", "Pillow"]
+        try:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(render.main([str(self.panels)]), 3)
+        finally:
+            render.missing_packages = orig
+        self.assertIn("Install.bat", buf.getvalue())
+        self.assertIn("torch, Pillow", buf.getvalue())
+
     def test_render_command(self):
         cmd = app.build_render_command("ep01")
         self.assertEqual(cmd[1:4], ["-u", "-m", "webtoon_ai.render"])
