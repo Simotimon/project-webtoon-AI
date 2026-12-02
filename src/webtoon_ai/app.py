@@ -223,9 +223,29 @@ def main() -> int:
               foreground="#777").pack(side="left")
     r += 1
 
-    gpu_text = gpu.describe(cfg).replace("LLM ->", "LLM →").replace("images ->", "그림 →")
-    ttk.Label(frm, text=f"GPU: {gpu_text}", foreground="#555").grid(
-        row=r, column=0, columnspan=3, sticky="w")
+    def gpu_text() -> str:
+        return ("GPU: " + gpu.describe(cfg).replace("LLM ->", "LLM →").replace("images ->", "그림 →")
+                .replace("(same card: LLM is unloaded before drawing)", "(같은 카드: 그리기 전에 LLM을 내려요)"))
+
+    gpu_names = [g.get("name", "?") for g in cfg.get("gpus", [])]
+    if len(gpu_names) > 1:
+        ttk.Label(frm, text="그림 GPU").grid(row=r, column=0, sticky="w", pady=(6, 0))
+        img_gpu_var = tk.StringVar(value=(cfg.get("image_gpu") or {}).get("name", gpu_names[0]))
+
+        def on_gpu(_evt=None):
+            if state["busy"]:
+                return
+            gpu.set_image_gpu(cfg, img_gpu_var.get())
+            gpu.save_config(cfg)
+            gpu_label.config(text=gpu_text())
+            log(f"그림 GPU → {img_gpu_var.get()}")
+
+        box = ttk.Combobox(frm, textvariable=img_gpu_var, values=gpu_names, state="readonly", width=30)
+        box.grid(row=r, column=1, sticky="w", padx=6, pady=(6, 0))
+        box.bind("<<ComboboxSelected>>", on_gpu)
+        r += 1
+    gpu_label = ttk.Label(frm, text=gpu_text(), foreground="#555")
+    gpu_label.grid(row=r, column=0, columnspan=3, sticky="w")
     r += 1
 
     logbox = ScrolledText(frm, height=18, font=("Consolas", 10), state="disabled", wrap="word")

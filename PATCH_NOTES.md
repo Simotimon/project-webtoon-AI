@@ -2,6 +2,14 @@
 
 All changes are logged here, newest first.
 
+## v0.7.1 — 2026-12-03
+### Added
+- Choose the drawing GPU: app **그림 GPU** box / `webtoon-gpu --image-gpu 5060` (saved in `webtoon-config.json`; re-running the installer keeps the choice)
+- Drawing on the same card as the LLM (e.g. both on the 5060 Ti) unloads Gemma first, so FLUX.2 [klein] fits in 16 GB; the GPU line says so
+- 1 new test (48 total)
+### Changed
+- This PC: drawing moved to the **RTX 5060 Ti** (5080 left free)
+
 ## v0.7.0 — 2026-12-03
 Art styles you can compare, and fixes from the panel 22 redraw.
 ### Added

@@ -109,20 +109,51 @@ def save_config(cfg: dict, path: Path = CONFIG_PATH) -> None:
     path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def set_image_gpu(cfg: dict, name: str) -> dict:
+    """Choose the image GPU by (part of) its name, e.g. "5060" or "5080"."""
+    match = next((g for g in cfg.get("gpus", []) if name.lower() in g["name"].lower()), None)
+    if not match:
+        raise ValueError(f"no GPU matching {name!r}")
+    cfg["image_gpu"] = match
+    return cfg
+
+
+def image_shares_llm_gpu(cfg: dict) -> bool:
+    """True when the LLM and the image model use the same card (the LLM must
+    then leave the VRAM before drawing)."""
+    if not cfg.get("separate_gpus"):
+        return True
+    return (cfg.get("image_gpu") or {}).get("uuid") == (cfg.get("llm_gpu") or {}).get("uuid")
+
+
 def describe(cfg: dict) -> str:
     if not cfg.get("gpus"):
         return "NVIDIA GPU not found (check the driver)"
     if cfg.get("separate_gpus"):
         img = cfg.get("image_gpu") or {}
-        return f"LLM -> {cfg['llm_gpu']['name']}  |  images -> {img.get('name', '?')}"
+        same = "  (same card: LLM is unloaded before drawing)" if image_shares_llm_gpu(cfg) else ""
+        return f"LLM -> {cfg['llm_gpu']['name']}  |  images -> {img.get('name', '?')}{same}"
     return f"single GPU: {cfg['gpus'][0]['name']}"
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="webtoon-gpu")
     ap.add_argument("--write-config", action="store_true")
+    ap.add_argument("--image-gpu", default=None, help='draw on this card, e.g. "5060" or "5080" (saved)')
     args = ap.parse_args(argv)
+    if args.image_gpu:
+        cfg = load_config() or detect()
+        try:
+            save_config(set_image_gpu(cfg, args.image_gpu))
+        except ValueError as e:
+            print(e)
+            return 2
+        print(describe(cfg))
+        return 0
+    old = load_config()
     cfg = detect()
+    if old.get("image_gpu") and any(g["uuid"] == old["image_gpu"].get("uuid") for g in cfg["gpus"]):
+        cfg["image_gpu"] = old["image_gpu"]          # keep the user's choice when re-detecting
     print(describe(cfg))
     for g in cfg["gpus"]:
         print(f"  [{g['index']}] {g['name']}  {g['memory_mb']} MB  {g['uuid']}")

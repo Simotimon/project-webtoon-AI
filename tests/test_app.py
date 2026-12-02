@@ -51,6 +51,21 @@ class GpuTests(unittest.TestCase):
         self.assertIn("not found", gpu.describe({"gpus": []}))
 
 
+class ImageGpuChoiceTests(unittest.TestCase):
+    def test_choose_5060_for_drawing(self):
+        cfg = {"separate_gpus": True, "gpus": gpu.parse_gpus(SMI_TWO)}
+        cfg["llm_gpu"] = gpu.pick_llm_gpu(cfg["gpus"])
+        cfg["image_gpu"] = cfg["gpus"][0]
+        self.assertFalse(gpu.image_shares_llm_gpu(cfg))
+        gpu.set_image_gpu(cfg, "5060")
+        self.assertEqual(cfg["image_gpu"]["uuid"], "GPU-bbbb-5060ti")
+        self.assertTrue(gpu.image_shares_llm_gpu(cfg))
+        self.assertIn("same card", gpu.describe(cfg))
+        with self.assertRaises(ValueError):
+            gpu.set_image_gpu(cfg, "4090")
+        self.assertTrue(gpu.image_shares_llm_gpu({"separate_gpus": False}))
+
+
 class AppHelperTests(unittest.TestCase):
     def test_episode_slug(self):
         self.assertEqual(app.episode_slug("  1화: 비 오는 날 "), "1화_비_오는_날")

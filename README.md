@@ -149,7 +149,7 @@ setx WEBTOON_SEPARATE_GPUS 1
 - The script finds the 5060 Ti by name, closes the Ollama tray app, and starts `ollama serve` with `CUDA_VISIBLE_DEVICES` set to that card's UUID — for that window only.
 - **Don't** set `CUDA_VISIBLE_DEVICES` system-wide: Python/FLUX.2 would read it too and lose the 5080.
 - Check it worked: while a run is going, `nvidia-smi` should show `ollama` on the 5060 Ti only.
-- The image stages will get a `--gpu` option defaulting to the 5080.
+- Drawing GPU: pick it in the app's **그림 GPU** box or run `webtoon-gpu --image-gpu 5060` (or `5080`). If it is the same card as the LLM, Gemma is unloaded before drawing.
 - Note: anything else using Ollama on the 5060 Ti at the same time shares its 16 GB.
 - LM Studio instead of Ollama: pick the 5060 Ti in its GPU settings.
 

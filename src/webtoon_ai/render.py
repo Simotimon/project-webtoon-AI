@@ -424,10 +424,10 @@ def main(argv=None) -> int:
     if img_gpu and "CUDA_VISIBLE_DEVICES" not in os.environ:
         os.environ["CUDA_VISIBLE_DEVICES"] = img_gpu        # must happen before torch loads
         print(f"GPU: {cfg['image_gpu']['name']}")
-    if not cfg.get("separate_gpus"):
+    if gpu.image_shares_llm_gpu(cfg):
         from . import ollama_ctl
-        if ollama_ctl.unload_all():                         # one GPU: free the LLM's VRAM first
-            print("unloaded the LLM from the GPU")
+        if ollama_ctl.unload_all():                         # same card as the LLM: free its VRAM first
+            print("unloaded the LLM from this GPU to make room for drawing")
 
     try:
         selection = parse_selection(args.selection)
