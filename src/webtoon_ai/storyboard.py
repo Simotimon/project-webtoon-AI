@@ -37,6 +37,8 @@ def render_html(data: dict, title: str = "Storyboard", ep_dir: Path | None = Non
                 root: Path | None = None) -> str:
     """ep_dir: folder of panels.json (to show drawn images/NNNN.png);
     root: project folder (to show character portraits)."""
+    from .story import style_key
+    key = style_key(data.get("style", ""))
     chars = {c["id"]: c for c in data.get("characters", [])}
     locs = data.get("locations", {})
     panels = data.get("panels", [])
@@ -48,10 +50,12 @@ def render_html(data: dict, title: str = "Storyboard", ep_dir: Path | None = Non
     def portrait(cid: str) -> str:
         if not (root and ep_dir):
             return ""
-        for ext in (".png", ".jpg", ".jpeg", ".webp"):
-            f = root / "characters" / "refs" / f"{cid}{ext}"
-            if f.exists():
-                return f'<img class="ref" src="{_e(Path(os.path.relpath(f, ep_dir)).as_posix())}" alt="">'
+        refs = root / "characters" / "refs"
+        for d in (refs / "custom", refs / key, refs):
+            for ext in (".png", ".jpg", ".jpeg", ".webp"):
+                f = d / f"{cid}{ext}"
+                if f.exists():
+                    return f'<img class="ref" src="{_e(Path(os.path.relpath(f, ep_dir)).as_posix())}" alt="">'
         return ""
 
     cast_html = "".join(
@@ -84,9 +88,12 @@ def render_html(data: dict, title: str = "Storyboard", ep_dir: Path | None = Non
         tag = '<span class="ovr">직접 입력</span>' if override else ""
         img = ""
         if ep_dir is not None:
-            f = ep_dir / "images" / f"{int(p.get('id', 0)):04d}.png"
-            if f.exists():
-                img = f'<img class="art" src="images/{f.name}?v={int(f.stat().st_mtime)}" alt="#{_e(p.get("id"))}">'
+            fname = f"{int(p.get('id', 0)):04d}.png"
+            for f in (ep_dir / "images" / key / fname, ep_dir / "images" / fname):
+                if f.exists():
+                    rel = Path(os.path.relpath(f, ep_dir)).as_posix()
+                    img = f'<img class="art" src="{_e(rel)}?v={int(f.stat().st_mtime)}" alt="#{_e(p.get("id"))}">'
+                    break
         cards.append(f"""
 <article class="panel" id="p{_e(p.get('id'))}">
   <header><span class="num">#{_e(p.get('id'))}</span><span class="shot">{_e(SHOT_KO.get(shot, shot))}</span>

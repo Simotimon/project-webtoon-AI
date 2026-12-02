@@ -10,10 +10,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from PIL import Image  # noqa: E402
 
-from webtoon_ai import app, render, storyboard  # noqa: E402
+from webtoon_ai import app, render, story, storyboard  # noqa: E402
 
 DATA = {
-    "style": "Cinematic semi-realistic illustration",
+    "style": story.STYLE_PRESETS["realistic"],
     "violence": "implied",
     "characters": [
         {"id": "junho", "name": "준호", "appearance": "19-year-old soldier"},
@@ -61,8 +61,8 @@ class RenderTests(unittest.TestCase):
             render.parse_selection("3,a")
 
     def test_plan(self):
-        (self.root / "characters" / "refs").mkdir(parents=True)
-        Image.new("RGB", (4, 4)).save(self.root / "characters" / "refs" / "sgt.jpg")   # user's own picture
+        (self.root / "characters" / "refs" / "custom").mkdir(parents=True)
+        Image.new("RGB", (4, 4)).save(self.root / "characters" / "refs" / "custom" / "sgt.jpg")  # own picture
         chars, panels = render.plan(DATA, self.ep, self.root)
         self.assertEqual([c["id"] for c in chars], ["junho"])          # sgt has a ref, unused not needed
         self.assertEqual([p["id"] for p in panels], [1, 2, 3])
@@ -76,10 +76,10 @@ class RenderTests(unittest.TestCase):
         stats = render.run(self.panels, fake, self.root, log=lambda *a: None)
         self.assertEqual(stats["characters"], 2)
         self.assertEqual(stats["panels"], 3)
-        self.assertTrue((self.root / "characters" / "refs" / "junho.png").exists())
-        self.assertTrue((self.ep / "images" / "0002.png").exists())
+        self.assertTrue((self.root / "characters" / "refs" / "realistic" / "junho.png").exists())
+        self.assertTrue((self.ep / "images" / "realistic" / "0002.png").exists())
         self.assertEqual([c["refs"] for c in fake.calls[2:]], [0, 2, 1])
-        seeds = json.loads((self.ep / "images" / "seeds.json").read_text())
+        seeds = json.loads((self.ep / "images" / "realistic" / "seeds.json").read_text())
         self.assertEqual(set(seeds), {"1", "2", "3"})
 
         fake2 = FakeRenderer()                                         # nothing left to draw
@@ -90,7 +90,7 @@ class RenderTests(unittest.TestCase):
         render.run(self.panels, fake3, self.root, selection={2}, redo=True, log=lambda *a: None)
         self.assertEqual(len(fake3.calls), 1)
         self.assertNotEqual(fake3.calls[0]["seed"], seeds["2"])
-        self.assertEqual(json.loads((self.ep / "images" / "seeds.json").read_text())["2"],
+        self.assertEqual(json.loads((self.ep / "images" / "realistic" / "seeds.json").read_text())["2"],
                          fake3.calls[0]["seed"])
 
     def test_characters_only(self):
@@ -102,8 +102,8 @@ class RenderTests(unittest.TestCase):
         render.run(self.panels, FakeRenderer(), self.root, log=lambda *a: None)
         data = json.loads(self.panels.read_text(encoding="utf-8"))
         h = storyboard.render_html(data, "t", self.ep, self.root)
-        self.assertIn('src="images/0001.png', h)
-        self.assertIn("../../characters/refs/junho.png", h)
+        self.assertIn('src="images/realistic/0001.png', h)
+        self.assertIn("../../characters/refs/realistic/junho.png", h)
         self.assertNotIn('class="frame"', h)                            # every panel has art now
 
     def test_prepare_ref(self):
@@ -129,12 +129,57 @@ class RenderTests(unittest.TestCase):
         self.assertIn("Install.bat", buf.getvalue())
         self.assertIn("torch, Pillow", buf.getvalue())
 
+    def test_migrates_old_layout_and_styles_stay_separate(self):
+        old_refs = self.root / "characters" / "refs"
+        old_refs.mkdir(parents=True)
+        Image.new("RGB", (8, 8)).save(old_refs / "junho.png")            # v0.6 layout
+        (self.ep / "images").mkdir()
+        Image.new("RGB", (8, 8)).save(self.ep / "images" / "0001.png")
+        data = json.loads(self.panels.read_text(encoding="utf-8"))
+        data["style"] = "webtoon"
+        self.panels.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        fake = FakeRenderer()
+        render.run(self.panels, fake, self.root, log=lambda *a: None)
+        self.assertTrue((old_refs / "webtoon" / "junho.png").exists())
+        self.assertTrue((self.ep / "images" / "webtoon" / "0001.png").exists())
+        self.assertFalse((self.ep / "images" / "0001.png").exists())
+        self.assertEqual(len(fake.calls), 1 + 2)                         # sgt portrait + panels 2, 3
+        fake2 = FakeRenderer()                                           # another style: all new
+        render.run(self.panels, fake2, self.root, style="noir", log=lambda *a: None)
+        self.assertEqual(len(fake2.calls), 2 + 3)
+        self.assertTrue(all(c["prompt"].startswith("Black and white ink") or c["prompt"] == "MINE"
+                            for c in fake2.calls))
+        self.assertEqual(json.loads(self.panels.read_text(encoding="utf-8"))["style"], "webtoon")
+
+    def test_style_test_page(self):
+        fake = FakeRenderer()
+        page = render.style_test(self.panels, fake, self.root, [2, 3], ["webtoon", "noir"],
+                                 log=lambda *a: None)
+        html = page.read_text(encoding="utf-8")
+        self.assertIn("images/_styletest/noir/0002.png", html)
+        self.assertIn("흑백 잉크", html)
+        self.assertTrue((self.ep / "images" / "_styletest" / "webtoon" / "0003.png").exists())
+        seeds = {c["seed"] for c in fake.calls if "reference portrait" not in c["prompt"]}
+        self.assertEqual(len(seeds), 2)                                  # same seed per panel across styles
+        self.assertFalse((self.ep / "images" / "webtoon").exists())     # episode images untouched
+
+    def test_pick_and_set_style(self):
+        self.assertEqual(render.pick_test_panels(DATA), [2, 1, 3])
+        self.assertEqual(render.set_episode_style(self.panels, "manhwa"), "manhwa")
+        self.assertIn("action manhwa", json.loads(self.panels.read_text(encoding="utf-8"))["style"])
+
     def test_render_command(self):
         cmd = app.build_render_command("ep01")
         self.assertEqual(cmd[1:4], ["-u", "-m", "webtoon_ai.render"])
         self.assertNotIn("--redo", cmd)
         cmd = app.build_render_command("ep01", " 3,7-9 ")
         self.assertEqual(cmd[-3:], ["--panels", "3,7-9", "--redo"])
+        cmd = app.build_render_command("ep01", "", "noir")
+        self.assertEqual(cmd[-3:], ["--style", "noir", "--set-style"])
+        self.assertEqual(app.build_style_test_command("ep01")[-1], "--style-test")
+        choices = app.draw_style_choices()
+        self.assertIsNone(choices[app.KEEP_STYLE])
+        self.assertEqual(len(choices), 1 + len(story.STYLE_PRESETS))
 
 
 if __name__ == "__main__":

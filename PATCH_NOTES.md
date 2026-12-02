@@ -2,6 +2,20 @@
 
 All changes are logged here, newest first.
 
+## v0.7.0 — 2026-12-03
+Art styles you can compare, and fixes from the panel 22 redraw.
+### Added
+- 5 new style presets: `manhwa` (액션 극화), `noir` (흑백 잉크), `graphic_novel` (그래픽 노블), `painterly` (디지털 페인팅), `photo` (실사 영화 스틸) — 7 in total
+- **그림체 비교** button / `--style-test [panels]` (+ `--styles`): draws the same panels in every style with identical seeds → `style-test.html` side by side; picks a close-up, a two-person panel and a wide shot automatically
+- App **그림체** box for drawing; `--style <key> --set-style` makes it the episode's style
+- Per-style folders: portraits `characters/refs/<style>/`, panels `outputs/<ep>/images/<style>/` (+ seeds). Old portraits no longer pull a new style back to the old look; switching styles never overwrites images
+- `characters/refs/custom/` for your own character pictures (used in every style)
+- Earlier images are moved (not deleted) into the episode style's folders on the first run
+- 4 new tests (47 total)
+### Fixed
+- Panel 22 redraw showed the same man twice: the panel listed only 박정훈 while its action was about 도윤, so 도윤 became "another person" with no portrait. People named in the action are now added to the panel (up to 4), each with their own reference image
+- Talking panels still got an empty bubble: speech is now described as "gestures with one hand, lips slightly parted" — no "talk/speak" words in prompts
+
 ## v0.6.2 — 2026-12-03
 First real drawing run (152 panels, ~6.5 s/panel on the RTX 5080): characters stayed consistent, but 27 panels (~18%) got AI-drawn speech bubbles with fake text.
 ### Fixed

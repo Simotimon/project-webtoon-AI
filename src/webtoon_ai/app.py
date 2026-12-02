@@ -60,10 +60,27 @@ def build_command(novel: str, episode: str, style: str, violence: str, model: st
     return cmd
 
 
-def build_render_command(episode: str, selection: str = "") -> list[str]:
+KEEP_STYLE = "콘티 설정 그대로"
+
+
+def draw_style_choices() -> dict[str, str | None]:
+    from .story import STYLE_LABELS
+    return {KEEP_STYLE: None, **{f"{label} ({k})": k for k, label in STYLE_LABELS.items()}}
+
+
+def build_render_command(episode: str, selection: str = "", style: str | None = None) -> list[str]:
     cmd = [console_python(), "-u", "-m", "webtoon_ai.render", str(output_path(episode))]
+    if style:
+        cmd += ["--style", style, "--set-style"]
     if selection.strip():
         cmd += ["--panels", selection.strip(), "--redo"]
+    return cmd
+
+
+def build_style_test_command(episode: str, selection: str = "") -> list[str]:
+    cmd = [console_python(), "-u", "-m", "webtoon_ai.render", str(output_path(episode)), "--style-test"]
+    if selection.strip():
+        cmd.append(selection.strip())
     return cmd
 
 
@@ -110,6 +127,8 @@ def main() -> int:
     model_var = tk.StringVar(value=DEFAULT_MODEL)
     fresh_var = tk.BooleanVar(value=False)
     redraw_var = tk.StringVar()
+    STYLE_CHOICES = draw_style_choices()
+    draw_style_var = tk.StringVar(value=KEEP_STYLE)
 
     def browse():
         f = filedialog.askopenfilename(title="소설 파일 선택",
@@ -193,6 +212,16 @@ def main() -> int:
     ttk.Entry(draw_row, textvariable=redraw_var, width=12).pack(side="left", padx=4)
     ttk.Label(draw_row, text="예: 3,7-9  (비우면 아직 안 그린 컷 전부)", foreground="#777").pack(side="left")
     r += 1
+    ttk.Label(frm, text="그림체").grid(row=r, column=0, sticky="w", pady=(6, 0))
+    style_row = ttk.Frame(frm)
+    style_row.grid(row=r, column=1, columnspan=2, sticky="w", padx=6, pady=(6, 0))
+    ttk.Combobox(style_row, textvariable=draw_style_var, values=list(STYLE_CHOICES), state="readonly",
+                 width=26).pack(side="left")
+    compare_btn = ttk.Button(style_row, text="그림체 비교")
+    compare_btn.pack(side="left", padx=6)
+    ttk.Label(style_row, text="같은 컷 3개를 모든 그림체로 그려서 나란히 보여줘요 (약 5분)",
+              foreground="#777").pack(side="left")
+    r += 1
 
     gpu_text = gpu.describe(cfg).replace("LLM ->", "LLM →").replace("images ->", "그림 →")
     ttk.Label(frm, text=f"GPU: {gpu_text}", foreground="#555").grid(
@@ -214,6 +243,7 @@ def main() -> int:
                     state["busy"] = False
                     start_btn.config(state="normal")
                     draw_btn.config(state="normal")
+                    compare_btn.config(state="normal")
                     stop_btn.config(state="disabled")
                     continue
                 logbox.config(state="normal")
@@ -266,11 +296,16 @@ def main() -> int:
             log(raw.decode("utf-8", "replace"))
         return proc.wait()
 
-    def render_job(cmd: list[str]):
+    def render_job(cmd: list[str], compare: bool = False):
         try:
-            log("\n[그림 그리기] 처음엔 그림 모델 준비에 시간이 걸려요.\n")
+            log("\n[그림체 비교]\n" if compare else "\n[그림 그리기] 처음엔 그림 모델 준비에 시간이 걸려요.\n")
             code = stream(cmd)
-            if code == 0:
+            if code == 0 and compare:
+                page = output_path(ep_var.get()).parent / "style-test.html"
+                log("\n비교 완료! 브라우저로 열어요. 마음에 드는 그림체를 고르고 '그림 그리기'를 누르세요.")
+                if page.exists():
+                    storyboard.open_in_browser(page)
+            elif code == 0:
                 log("\n그림 완료! '콘티 보기'로 확인하세요.")
             elif state.get("stopped"):
                 log("\n중지됨. 다시 누르면 남은 컷부터 이어서 그려요.")
@@ -281,6 +316,22 @@ def main() -> int:
         finally:
             state["worker"] = None
             q.put("\x00done")
+
+    def begin_render(cmd: list[str], compare: bool):
+        state.update(busy=True, stopped=False)
+        for b in (start_btn, draw_btn, compare_btn):
+            b.config(state="disabled")
+        stop_btn.config(state="normal")
+        threading.Thread(target=render_job, args=(cmd, compare), daemon=True).start()
+
+    def compare_styles():
+        if state["busy"]:
+            return
+        path = output_path(ep_var.get())
+        if not path.exists():
+            messagebox.showinfo("Webtoon AI", f"먼저 ▶ 시작으로 콘티를 만들어 주세요.\n({path})")
+            return
+        begin_render(build_style_test_command(ep_var.get()), True)
 
     def draw():
         if state["busy"]:
@@ -295,12 +346,8 @@ def main() -> int:
         except ValueError as e:
             messagebox.showwarning("Webtoon AI", f"컷 번호를 확인하세요: {e}")
             return
-        state.update(busy=True, stopped=False)
-        start_btn.config(state="disabled")
-        draw_btn.config(state="disabled")
-        stop_btn.config(state="normal")
-        threading.Thread(target=render_job, args=(build_render_command(ep_var.get(), redraw_var.get()),),
-                         daemon=True).start()
+        begin_render(build_render_command(ep_var.get(), redraw_var.get(),
+                                          STYLE_CHOICES.get(draw_style_var.get())), False)
 
     def start():
         if state["busy"]:
@@ -333,6 +380,7 @@ def main() -> int:
 
     start_btn.config(command=start)
     draw_btn.config(command=draw)
+    compare_btn.config(command=compare_styles)
     stop_btn.config(command=stop_job)
     root.protocol("WM_DELETE_WINDOW", on_close)
 

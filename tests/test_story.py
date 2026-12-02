@@ -203,7 +203,7 @@ class VisualPromptTests(unittest.TestCase):
 
     def test_speech_becomes_gesture(self):
         self.assertEqual(self.v("Do Yoon questions the location of Caldia.", [self.DY]),
-                         "Character 1 talks with an expressive face and a natural hand gesture")
+                         "Character 1 gestures with one hand, lips slightly parted, focused expression")
         out = self.v("Marcus Ren explains that Do Yoon has a good eye.", [self.REN], [self.DY])
         self.assertNotIn("Do Yoon", out)
         self.assertNotIn("explains", out)
@@ -215,10 +215,25 @@ class VisualPromptTests(unittest.TestCase):
         self.assertEqual(self.v("Text appears: 'Part 2 Preview'", []), "")
         self.assertNotIn("move out", self.v('Do-yoon points. He shouts "move out".', [self.DY]))
         self.assertEqual(self.v("Do Yoon talks to another person.", [], [self.DY]),
-                         "Another person talks with an expressive face and a natural hand gesture")
+                         "Another person gestures with one hand, lips slightly parted, focused expression")
 
     def test_generic_words_are_not_names(self):
         self.assertIn("a child", self.v("Do Yoon carries a child.", [self.DY], [self.KID]))
+
+    def test_person_named_in_action_joins_the_panel(self):
+        chars = [dict(self.DY, appearance="soldier"), {"id": "park", "name": "박정훈", "aliases": [],
+                                                       "appearance": "grey tee"}]
+        data = {"style": "s", "characters": chars, "locations": {},
+                "panels": [{"id": 1, "shot": "medium", "characters": ["park"],
+                            "action": "Do Yoon questions the location of Caldia.", "prompt_override": None}]}
+        story.rebuild_prompts(data)
+        p = data["panels"][0]
+        self.assertEqual(p["characters"], ["park", "do_yoon"])
+        self.assertIn("Character 2 (reference image 2): soldier", p["prompt"])
+        self.assertIn("Character 2 gestures", p["prompt"])
+        self.assertNotIn("another person", p["prompt"].lower())
+        for w in ("talk", "speak", "bubble"):
+            self.assertNotIn(w, p["prompt"].lower())
 
     def test_prompt_has_no_bubble_words(self):
         p = {"shot": "medium", "characters": ["do_yoon"], "action": "Do Yoon asks about the plan.",

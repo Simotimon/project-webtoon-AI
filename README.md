@@ -204,6 +204,22 @@ webtoon-render outputs/ep01/panels.json --characters-only
 - Runs on the 5080 (from `webtoon-config.json`); on a single GPU the LLM is unloaded first.
 - The storyboard shows the drawn images and portraits.
 
+### Art styles
+
+| key | 앱 이름 | look |
+|---|---|---|
+| `realistic` | 실사풍 일러스트 | cinematic semi-realistic, muted colors, film grain |
+| `webtoon` | 웹툰 만화체 | clean line art, cel shading, vivid colors |
+| `manhwa` | 액션 극화 | sharp detailed linework, dramatic contrast, detailed backgrounds |
+| `noir` | 흑백 잉크 (느와르) | black & white ink, heavy shadows, screentone |
+| `graphic_novel` | 그래픽 노블 | thick ink outlines, flat muted colors |
+| `painterly` | 디지털 페인팅 | visible brush strokes, concept-art look |
+| `photo` | 실사 영화 스틸 | photorealistic 35 mm film still |
+
+- **그림체 비교** (app) / `webtoon-render panels.json --style-test [3,22,58]` draws the same panels (3 picked automatically if none given) in every style with the same seeds and opens `style-test.html` side by side. `--styles noir,photo` limits it.
+- Pick one in the app's **그림체** box and press 그림 그리기 (CLI: `--style noir --set-style`): it becomes the episode's style.
+- Each style keeps its own portraits (`characters/refs/<style>/`) and panels (`outputs/<ep>/images/<style>/`), so switching back and forth never mixes looks or loses images. Your own character pictures go in `characters/refs/custom/` and are used for every style.
+
 ### Storyboard preview
 
 ```powershell

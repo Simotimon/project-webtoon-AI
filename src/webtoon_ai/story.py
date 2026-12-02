@@ -47,6 +47,21 @@ STYLE_PRESETS = {
                   "muted desaturated colors, film grain, dramatic natural lighting, "
                   "war photography atmosphere"),
     "webtoon": "Korean webtoon style, clean line art, cel shading, vivid colors",
+    "manhwa": ("Modern Korean action manhwa art, sharp detailed linework, dramatic high-contrast shading, "
+               "cinematic lighting, muted color palette, highly detailed backgrounds"),
+    "noir": ("Black and white ink comic art, heavy black shadows, bold brush linework, screentone shading, "
+             "gritty high-contrast noir mood"),
+    "graphic_novel": ("Western graphic novel art, thick confident ink outlines, flat muted colors, "
+                      "hard-edged shadows, gritty textured print look"),
+    "painterly": ("Digital painting with visible brush strokes, cinematic concept-art look, realistic proportions, "
+                  "soft atmospheric lighting, muted earthy colors"),
+    "photo": ("Photorealistic cinematic film still, shot on 35mm, natural lighting, shallow depth of field, "
+              "subtle film grain, realistic skin and fabric textures"),
+}
+STYLE_LABELS = {
+    "realistic": "실사풍 일러스트", "webtoon": "웹툰 만화체", "manhwa": "액션 극화",
+    "noir": "흑백 잉크 (느와르)", "graphic_novel": "그래픽 노블", "painterly": "디지털 페인팅",
+    "photo": "실사 영화 스틸",
 }
 DEFAULT_STYLE = STYLE_PRESETS["realistic"]
 # Two-GPU setup (Gemma on the 5060 Ti, FLUX.2 on the 5080): set this
@@ -419,6 +434,18 @@ def resolve_style(style: str) -> str:
     return STYLE_PRESETS.get(style.strip().lower(), style)
 
 
+def style_key(style: str) -> str:
+    """Folder-safe key for a style: the preset name, or custom-xxxxxx."""
+    s = (style or "").strip()
+    if s.lower() in STYLE_PRESETS:
+        return s.lower()
+    for k, v in STYLE_PRESETS.items():
+        if s == v:
+            return k
+    import zlib
+    return f"custom-{zlib.crc32(s.encode('utf-8')) & 0xFFFFFF:06x}"
+
+
 def _panel_summary(panel: dict, data: dict) -> str:
     by_id = {c["id"]: c for c in data["characters"]}
     loc = data["locations"].get(panel.get("location", ""), {}).get("name", "")
@@ -544,7 +571,7 @@ def visual_text(text: str, panel_chars: list[dict], other_chars: list[dict]) -> 
         if m:
             subj = sent[:m.start()].strip(" ,")
             subj = subj if subj and len(subj.split()) <= 4 else "A character"
-            sent = f"{subj} talks with an expressive face and a natural hand gesture"
+            sent = f"{subj} gestures with one hand, lips slightly parted, focused expression"
         sent = sent.strip()
         if sent.endswith(":"):                  # "Text appears:" (its quote was removed)
             continue
@@ -748,11 +775,27 @@ def repair_file(path: str | Path, char_path: str | Path | None = None,
     return report
 
 
+def add_mentioned(p: dict, lookup: dict[str, str]) -> list[str]:
+    """People named in the action are in the shot: add them to the panel
+    (so each gets their own reference image instead of being drawn as a
+    clone of someone else). Returns the ids added."""
+    have = list(p.get("characters", []))
+    added = []
+    for cid in find_mentions(p.get("action", ""), lookup):
+        if cid not in have and len(have) < MAX_REFS:
+            have.append(cid)
+            added.append(cid)
+    p["characters"] = have
+    return added
+
+
 def rebuild_prompts(data: dict) -> dict:
     """Re-generate prompts after hand-editing (prompt_override is kept)."""
     data.setdefault("locations", {})
     by_id = {c["id"]: c for c in data["characters"]}
+    lookup = char_lookup(data["characters"])
     for p in data["panels"]:
+        add_mentioned(p, lookup)
         p["prompt"] = build_prompt(p, by_id, data["locations"], data.get("style", DEFAULT_STYLE))
     return data
 

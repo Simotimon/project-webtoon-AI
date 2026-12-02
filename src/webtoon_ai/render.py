@@ -30,7 +30,8 @@ from pathlib import Path
 from typing import Callable
 
 from . import gpu
-from .story import MAX_REFS, final_prompt, load_json, rebuild_prompts, save_json
+from .story import (MAX_REFS, STYLE_LABELS, STYLE_PRESETS, build_prompt, final_prompt, load_json,
+                    rebuild_prompts, resolve_style, save_json, style_key)
 
 MODELS = {
     # name: (Hugging Face repo, steps, guidance, license)
@@ -72,20 +73,55 @@ def parse_selection(spec: str | None) -> set[int] | None:
     return out
 
 
-def ref_dir(root: Path) -> Path:
-    return root / "characters" / "refs"
+IMG_EXT = (".png", ".jpg", ".jpeg", ".webp")
 
 
-def find_ref(root: Path, cid: str) -> Path | None:
-    for ext in (".png", ".jpg", ".jpeg", ".webp"):
-        p = ref_dir(root) / f"{cid}{ext}"
-        if p.exists():
-            return p
+def ref_dir(root: Path, key: str) -> Path:
+    """Generated portraits live per art style (a portrait drawn in one style,
+    used as a reference, would pull every panel back into that style)."""
+    return root / "characters" / "refs" / key
+
+
+def custom_ref_dir(root: Path) -> Path:
+    """Your own pictures: used for every style."""
+    return root / "characters" / "refs" / "custom"
+
+
+def find_ref(root: Path, cid: str, key: str) -> Path | None:
+    for d in (custom_ref_dir(root), ref_dir(root, key)):
+        for ext in IMG_EXT:
+            p = d / f"{cid}{ext}"
+            if p.exists():
+                return p
     return None
 
 
-def image_path(ep_dir: Path, panel_id: int) -> Path:
-    return ep_dir / "images" / f"{int(panel_id):04d}.png"
+def image_dir(ep_dir: Path, key: str) -> Path:
+    return ep_dir / "images" / key
+
+
+def image_path(ep_dir: Path, panel_id: int, key: str) -> Path:
+    return image_dir(ep_dir, key) / f"{int(panel_id):04d}.png"
+
+
+def migrate_legacy(root: Path, ep_dir: Path, key: str, log: Callable[[str], None] = print) -> int:
+    """v0.6.x kept images directly in characters/refs/ and <ep>/images/.
+    Move them into the per-style folders (never deletes anything)."""
+    moved = 0
+    pairs = [(root / "characters" / "refs", ref_dir(root, key)), (ep_dir / "images", image_dir(ep_dir, key))]
+    for src, dst in pairs:
+        if not src.is_dir():
+            continue
+        for f in list(src.iterdir()):
+            if f.is_file() and (f.suffix.lower() in IMG_EXT or f.name == "seeds.json"):
+                target = dst / f.name
+                if not target.exists():
+                    dst.mkdir(parents=True, exist_ok=True)
+                    os.replace(f, target)
+                    moved += 1
+    if moved:
+        log(f"moved {moved} earlier images into the '{key}' style folders")
+    return moved
 
 
 def base_seed(episode: str, panel_id: int) -> int:
@@ -93,9 +129,13 @@ def base_seed(episode: str, panel_id: int) -> int:
 
 
 def plan(data: dict, ep_dir: Path, root: Path, selection: set[int] | None = None,
-         redo: bool = False, seeds: dict | None = None) -> tuple[list[dict], list[dict]]:
-    """What to draw. Returns (character jobs, panel jobs)."""
+         redo: bool = False, seeds: dict | None = None, key: str | None = None,
+         out_dir: Path | None = None) -> tuple[list[dict], list[dict]]:
+    """What to draw. Returns (character jobs, panel jobs). out_dir overrides
+    where panel images go (style tests)."""
     seeds = seeds if seeds is not None else {}
+    key = key or style_key(data.get("style", ""))
+    out_dir = out_dir or image_dir(ep_dir, key)
     by_id = {c["id"]: c for c in data["characters"]}
     panels = [p for p in data["panels"] if selection is None or p["id"] in selection]
     used = []
@@ -107,12 +147,12 @@ def plan(data: dict, ep_dir: Path, root: Path, selection: set[int] | None = None
                   "prompt": CHAR_SHEET.format(style=data.get("style", "").rstrip(". "),
                                               name=by_id[cid].get("name", cid),
                                               look=(by_id[cid].get("appearance") or "a person").rstrip(". ")),
-                  "out": ref_dir(root) / f"{cid}.png",
+                  "out": ref_dir(root, key) / f"{cid}.png",
                   "seed": zlib.crc32(f"ref:{cid}".encode()) & 0x7FFFFFFF}
-                 for cid in used if not find_ref(root, cid)]
+                 for cid in used if not find_ref(root, cid, key)]
     panel_jobs = []
     for p in panels:
-        out = image_path(ep_dir, p["id"])
+        out = out_dir / f"{int(p['id']):04d}.png"
         if out.exists() and not redo:
             continue
         key = str(p["id"])
@@ -197,22 +237,30 @@ def _save(img, out: Path) -> None:
     os.replace(tmp, out)
 
 
-def run(panels_path: Path, renderer, root: Path, selection: set[int] | None = None,
-        redo: bool = False, characters_only: bool = False, log: Callable[[str], None] = print) -> dict:
-    from PIL import Image
+def _load(panels_path: Path, root: Path, style: str | None = None) -> dict:
     data = load_json(panels_path)
     series = load_json(root / "characters" / "characters.json")
     if series:                                    # edited series sheet wins
         merged = {c["id"]: c for c in data["characters"]}
         merged.update({c["id"]: c for c in series})
         data["characters"] = list(merged.values())
+    if style:
+        data["style"] = resolve_style(style)
     rebuild_prompts(data)                         # latest sheets + prompt rules (overrides kept)
-    ep_dir = panels_path.parent
-    seeds_path = ep_dir / "images" / "seeds.json"
-    seeds = load_json(seeds_path, {})
-    char_jobs, panel_jobs = plan(data, ep_dir, root, selection, redo, seeds)
-    if characters_only:
-        panel_jobs = []
+    return data
+
+
+def set_episode_style(panels_path: Path, style: str) -> str:
+    """Make a style the episode's style (storyboard shows that style's images)."""
+    raw = load_json(panels_path)
+    raw["style"] = resolve_style(style)
+    rebuild_prompts(raw)
+    save_json(panels_path, raw)
+    return style_key(raw["style"])
+
+
+def _draw_jobs(char_jobs, panel_jobs, renderer, root, key, log, seeds=None, seeds_path=None) -> dict:
+    from PIL import Image
     stats = {"characters": 0, "panels": 0, "seconds": 0.0}
     t0 = time.time()
 
@@ -231,21 +279,110 @@ def run(panels_path: Path, renderer, root: Path, selection: set[int] | None = No
         t = time.time()
         refs = []
         for cid in j["refs"]:
-            rp = find_ref(root, cid)
+            rp = find_ref(root, cid, key)
             if rp:
                 with Image.open(rp) as im:
                     refs.append(prepare_ref(im))
         img = renderer.draw(j["prompt"], refs, j["width"], j["height"], j["seed"])
         _save(img, j["out"])
-        seeds[str(j["id"])] = j["seed"]
-        save_json(seeds_path, seeds)
+        if seeds_path is not None:
+            seeds[str(j["id"])] = j["seed"]
+            save_json(seeds_path, seeds)
         stats["panels"] += 1
         log(f"  {i}/{len(panel_jobs)} panel #{j['id']} ({time.time() - t:.1f}s)")
-
     stats["seconds"] = round(time.time() - t0, 1)
+    return stats
+
+
+def run(panels_path: Path, renderer, root: Path, selection: set[int] | None = None,
+        redo: bool = False, characters_only: bool = False, log: Callable[[str], None] = print,
+        style: str | None = None) -> dict:
+    data = _load(panels_path, root, style)
+    key = style_key(data["style"])
+    ep_dir = panels_path.parent
+    migrate_legacy(root, ep_dir, style_key(load_json(panels_path).get("style", "")), log)
+    log(f"style: {STYLE_LABELS.get(key, key)} ({key})")
+    seeds_path = image_dir(ep_dir, key) / "seeds.json"
+    seeds = load_json(seeds_path, {})
+    char_jobs, panel_jobs = plan(data, ep_dir, root, selection, redo, seeds, key)
+    if characters_only:
+        panel_jobs = []
+    stats = _draw_jobs(char_jobs, panel_jobs, renderer, root, key, log, seeds, seeds_path)
     if not char_jobs and not panel_jobs:
         log("nothing to draw - all images exist (use --redo to draw again)")
     return stats
+
+
+# ------------------------------------------------------------------ style test
+
+def pick_test_panels(data: dict, n: int = 3) -> list[int]:
+    """A fair sample: a close-up with one person, a panel with two people, a wide shot."""
+    P = data["panels"]
+    picks = []
+    def first(cond):
+        for p in P:
+            if p["id"] not in picks and cond(p):
+                picks.append(p["id"])
+                return
+    first(lambda p: p.get("shot") in ("close-up", "extreme close-up") and len(p.get("characters", [])) == 1)
+    first(lambda p: len(p.get("characters", [])) == 2)
+    first(lambda p: p.get("shot") in ("wide", "establishing"))
+    for p in P:
+        if len(picks) >= n:
+            break
+        if p["id"] not in picks and p.get("characters"):
+            picks.append(p["id"])
+    return picks[:n]
+
+
+def style_test(panels_path: Path, renderer, root: Path, ids: list[int] | None = None,
+               styles: list[str] | None = None, log: Callable[[str], None] = print) -> Path:
+    """Draw the same panels in several styles and write a comparison page."""
+    base = _load(panels_path, root)
+    ep_dir = panels_path.parent
+    migrate_legacy(root, ep_dir, style_key(base.get("style", "")), log)
+    ids = ids or pick_test_panels(base)
+    styles = styles or list(STYLE_PRESETS)
+    log(f"style test: panels {ids} in {len(styles)} styles")
+    seeds = load_json(image_dir(ep_dir, style_key(base["style"])) / "seeds.json", {})
+    for si, st in enumerate(styles, 1):
+        data = _load(panels_path, root, st)
+        key = style_key(data["style"])
+        log(f"[{si}/{len(styles)}] {STYLE_LABELS.get(key, key)}")
+        out_dir = ep_dir / "images" / "_styletest" / key
+        char_jobs, panel_jobs = plan(data, ep_dir, root, set(ids), False, dict(seeds), key, out_dir)
+        _draw_jobs(char_jobs, panel_jobs, renderer, root, key, log)
+    page = write_style_page(ep_dir, root, ids, styles)
+    log(f"comparison -> {page}")
+    return page
+
+
+def write_style_page(ep_dir: Path, root: Path, ids: list[int], styles: list[str]) -> Path:
+    import html
+    rows = []
+    for st in styles:
+        key = style_key(resolve_style(st))
+        cells = "".join(
+            f'<img src="images/_styletest/{key}/{i:04d}.png?v={int(time.time())}" alt="#{i}">' for i in ids)
+        rows.append(f'<section><h2>{html.escape(STYLE_LABELS.get(key, key))} <code>{key}</code></h2>'
+                    f'<div class="row">{cells}</div></section>')
+    page = ep_dir / "style-test.html"
+    page.write_text(f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>그림체 비교</title>
+<style>
+body {{ margin:0; background:#16181c; color:#e6e3dd; font:15px/1.5 "Malgun Gothic",system-ui,sans-serif; }}
+main {{ max-width:1400px; margin:0 auto; padding:20px 16px 60px; }}
+h1 {{ font-size:20px; }} h2 {{ font-size:16px; margin:22px 0 8px; color:#c9a46a; }}
+code {{ color:#9a968e; font-size:12px; }}
+.row {{ display:grid; grid-template-columns:repeat({len(ids)}, 1fr); gap:8px; }}
+.row img {{ width:100%; height:auto; border:1px solid #3a3f48; background:#2a2e35; }}
+p {{ color:#9a968e; }}
+</style></head><body><main>
+<h1>그림체 비교 — 컷 {", ".join(f"#{i}" for i in ids)}</h1>
+<p>마음에 드는 그림체를 앱의 '그림체'에서 고르고 그림 그리기를 누르면, 그 그림체로 인물 초상화부터 다시 그려요.</p>
+{"".join(rows)}
+</main></body></html>""", encoding="utf-8")
+    return page
 
 
 # ------------------------------------------------------------------ cli
@@ -270,6 +407,12 @@ def main(argv=None) -> int:
     ap.add_argument("--panels", dest="selection", default=None, help="only these panels, e.g. 3,7-9")
     ap.add_argument("--redo", action="store_true", help="draw selected panels again (new variation)")
     ap.add_argument("--characters-only", action="store_true", help="only make missing character portraits")
+    ap.add_argument("--style", default=None,
+                    help="art style preset (" + ", ".join(STYLE_PRESETS) + ") or your own sentence")
+    ap.add_argument("--set-style", action="store_true", help="also save --style as the episode's style")
+    ap.add_argument("--style-test", nargs="?", const="auto", default=None, metavar="PANELS",
+                    help="draw these panels (default: 3 picked automatically) in every style and compare")
+    ap.add_argument("--styles", default=None, help="styles for --style-test, comma-separated")
     ap.add_argument("--model", choices=list(MODELS), default=DEFAULT_MODEL)
     ap.add_argument("--steps", type=int, default=None)
     ap.add_argument("--no-offload", action="store_true", help="keep the whole model on the GPU (needs more VRAM)")
@@ -296,7 +439,16 @@ def main(argv=None) -> int:
     renderer = Renderer(args.model, offload=not args.no_offload, steps=args.steps)
     print(f"model: {args.model} ({MODELS[args.model][3]})")
     try:
-        stats = run(panels_path, renderer, root, selection, args.redo, args.characters_only)
+        if args.style_test is not None:
+            ids = None if args.style_test == "auto" else sorted(parse_selection(args.style_test) or [])
+            styles = [s.strip() for s in args.styles.split(",")] if args.styles else None
+            style_test(panels_path, renderer, root, ids, styles)
+            return 0
+        if args.style and args.set_style:
+            print(f"episode style -> {set_episode_style(panels_path, args.style)}")
+            args.style = None
+        stats = run(panels_path, renderer, root, selection, args.redo, args.characters_only,
+                    style=args.style)
     except KeyboardInterrupt:
         print("\nstopped - run again to continue")
         return 1
