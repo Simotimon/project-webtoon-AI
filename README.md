@@ -35,11 +35,12 @@ novel.txt
    │                    + characters.json / locations.json (series sheets)
    │                    → review / edit here          [GPU: 5060 Ti]
    ▼
-[2] Character Sheets    one reference sheet per character
-   │
+[2] Character Sheets    one portrait per character        ✅ render.py
+   │                    → characters/refs/<id>.png        [GPU: 5080]
    ▼
-[3] Panel Generation    image-edit model + character references
-   │                    → consistent characters across panels
+[3] Panel Generation    FLUX.2 [klein] + up to 4 portraits ✅ render.py
+   │                    as reference images per panel
+   │                    → outputs/<ep>/images/0001.png    [GPU: 5080]
    ▼
 [4] Lettering           speech bubbles + text (Pillow, code-only)
    │
@@ -55,15 +56,18 @@ outputs/episode_01.png
 | Stage | Model | Why |
 |---|---|---|
 | Story → Panels | **Gemma 3 12B** (Google, via Ollama `gemma3:12b`) | Good Korean, stays in the input language, reliable JSON, fits 16 GB comfortably |
-| Character sheets | **FLUX.2 [dev]** (+ optional character LoRA) | Same model as panels → one style across sheets and panels |
-| Panel generation | **FLUX.2 [dev]** (FP8/GGUF quantized + CPU offload) | Native multi-reference input → keeps the same characters across panels, incl. 2-character panels. Top-tier image quality |
+| Character sheets | **FLUX.2 [klein] 4B** | Same model as panels → one style across portraits and panels |
+| Panel generation | **FLUX.2 [klein] 4B** (`black-forest-labs/FLUX.2-klein-4B`, bf16 + model CPU offload) | Multi-reference input (up to 4 portraits per panel) keeps characters consistent; fits a 16 GB card (~13 GB); 4 steps per image; **Apache 2.0** |
+| Option | FLUX.2 [klein] 9B (`--model klein-9b`) | Higher quality, non-commercial license, tight on 16 GB |
 | Lettering | none (Pillow) | Diffusion models are unreliable at Korean text, so bubbles and text are drawn in code |
 
 Optional: train a per-character **LoRA** (e.g. with ai-toolkit) once a main character is locked in, for the strongest consistency over many episodes.
 
 > GPUs: Gemma 3 runs on the 5060 Ti and FLUX.2 on the 5080, so both stay loaded and can run at the same time. On a single 16 GB GPU they don't fit together — the LLM is unloaded before image generation instead. See *Two-GPU setup*.
 >
-> License: FLUX.2 [dev] is **non-commercial** by default. Gemma 3 allows commercial use under the Gemma Terms of Use.
+> Why not FLUX.2 [dev]? It is a 32B model: even 4-bit it needs ~24 GB, and the official consumer setup sends prompts to a *remote* text encoder — not allowed in this local-only project. [klein] 4B runs fully on the 5080.
+>
+> License: FLUX.2 [klein] 4B is **Apache 2.0** (commercial use OK). Gemma 3 allows commercial use under the Gemma Terms of Use.
 
 ## Planned layout
 
@@ -75,10 +79,9 @@ project-webtoon-AI/
 │   ├── ollama_ctl.py   # start/stop Ollama on the LLM GPU, model download
 │   ├── story.py        # [1] novel → panel JSON
 │   ├── storyboard.py   # panels.json → storyboard.html preview
-│   ├── characters.py   # [2] character reference sheets
-│   ├── panels.py       # [3] panel image generation
-│   ├── lettering.py    # [4] speech bubbles / text
-│   └── stitch.py       # [5] vertical strip export
+│   ├── render.py       # [2] character portraits + [3] panel images (FLUX.2 [klein])
+│   ├── lettering.py    # [4] speech bubbles / text   (planned)
+│   └── stitch.py       # [5] vertical strip export   (planned)
 ├── characters/         # series sheets + reference images
 ├── outputs/            # generated episodes
 ├── tests/              # offline tests (fake LLM / fake Ollama)
@@ -186,6 +189,20 @@ Panel format:
 ```
 
 `characters` is also the order of reference images for the image stage (Character 1 = reference image 1).
+
+### [2]+[3] Draw (app: 🎨 그림 그리기)
+
+```powershell
+webtoon-render outputs/ep01/panels.json                  # all missing portraits + panels
+webtoon-render outputs/ep01/panels.json --panels 3,7-9 --redo   # new variations of these
+webtoon-render outputs/ep01/panels.json --characters-only
+```
+
+- First run makes one portrait per character in `characters/refs/`. Don't like one? Delete it — or put your own picture there with the same name (`<id>.png/.jpg`) — and draw again.
+- Each panel gets its characters' portraits as reference images (first 4), so faces and outfits stay the same.
+- Images go to `outputs/<ep>/images/0001.png …`; already-drawn panels are skipped, so Stop / Start continues. Seeds are kept in `images/seeds.json`; `--redo` makes a new variation.
+- Runs on the 5080 (from `webtoon-config.json`); on a single GPU the LLM is unloaded first.
+- The storyboard shows the drawn images and portraits.
 
 ### Storyboard preview
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import os
 import sys
 import webbrowser
 from pathlib import Path
@@ -32,7 +33,10 @@ def _e(s) -> str:
     return html.escape(str(s or ""), quote=True)
 
 
-def render_html(data: dict, title: str = "Storyboard") -> str:
+def render_html(data: dict, title: str = "Storyboard", ep_dir: Path | None = None,
+                root: Path | None = None) -> str:
+    """ep_dir: folder of panels.json (to show drawn images/NNNN.png);
+    root: project folder (to show character portraits)."""
     chars = {c["id"]: c for c in data.get("characters", [])}
     locs = data.get("locations", {})
     panels = data.get("panels", [])
@@ -41,8 +45,17 @@ def render_html(data: dict, title: str = "Storyboard") -> str:
     def name(cid: str) -> str:
         return chars[cid]["name"] if cid in chars else cid
 
+    def portrait(cid: str) -> str:
+        if not (root and ep_dir):
+            return ""
+        for ext in (".png", ".jpg", ".jpeg", ".webp"):
+            f = root / "characters" / "refs" / f"{cid}{ext}"
+            if f.exists():
+                return f'<img class="ref" src="{_e(Path(os.path.relpath(f, ep_dir)).as_posix())}" alt="">'
+        return ""
+
     cast_html = "".join(
-        f'<li><b>{_e(c["name"])}</b> <code>{_e(c["id"])}</code>'
+        f'<li>{portrait(c["id"])}<b>{_e(c["name"])}</b> <code>{_e(c["id"])}</code>'
         f'<span>{_e(c.get("appearance")) or "<i>외모 설정 없음 — characters.json에서 채워주세요</i>"}</span></li>'
         for c in chars.values()) or "<li>없음</li>"
     loc_html = "".join(
@@ -69,18 +82,24 @@ def render_html(data: dict, title: str = "Storyboard") -> str:
         override = p.get("prompt_override")
         prompt = override or p.get("prompt", "")
         tag = '<span class="ovr">직접 입력</span>' if override else ""
+        img = ""
+        if ep_dir is not None:
+            f = ep_dir / "images" / f"{int(p.get('id', 0)):04d}.png"
+            if f.exists():
+                img = f'<img class="art" src="images/{f.name}?v={int(f.stat().st_mtime)}" alt="#{_e(p.get("id"))}">'
         cards.append(f"""
 <article class="panel" id="p{_e(p.get('id'))}">
   <header><span class="num">#{_e(p.get('id'))}</span><span class="shot">{_e(SHOT_KO.get(shot, shot))}</span>
   <span class="cast">{who or "인물 없음"}</span></header>
   {narration}
-  <div class="frame" style="--r:{ratio}%">
+  {img or f"""<div class="frame" style="--r:{ratio}%">
     <div class="inner">
       <p class="action">{_e(p.get('action'))}</p>
       {f'<p class="emotion">{_e(p.get("emotion"))}</p>' if p.get('emotion') else ''}
       <p class="meta">{' &nbsp; '.join(meta)}</p>
     </div>
-  </div>
+  </div>"""}
+  {f'<p class="cap">{_e(p.get("action"))}</p>' if img else ''}
   {f'<div class="dialogue">{bubbles}</div>' if bubbles else ''}
   <details><summary>그림 프롬프트 {tag}</summary><p>{_e(prompt)}</p></details>
 </article>""")
@@ -134,6 +153,10 @@ code {{ color:var(--muted); font-size:11px; }}
 details {{ margin-top:6px; font-size:12px; color:var(--muted); }}
 details p {{ margin:6px 0 0; font-family:Consolas,monospace; white-space:pre-wrap; }}
 .ovr {{ color:var(--accent); }}
+.art {{ display:block; width:100%; height:auto; border:2px solid #0b0c0e; outline:1px solid var(--line); }}
+.cap {{ margin:4px 0 0; font-size:12px; color:var(--muted); }}
+.ref {{ float:right; width:52px; height:70px; object-fit:cover; border-radius:6px; margin:0 0 4px 8px; }}
+.sheet li {{ overflow:hidden; }}
 </style></head>
 <body><main>
 <h1>{_e(title)}</h1>
@@ -154,7 +177,8 @@ def write_storyboard(panels_path: str | Path, out: str | Path | None = None) -> 
     data = json.loads(panels_path.read_text(encoding="utf-8-sig"))
     out = Path(out) if out else panels_path.with_name("storyboard.html")
     title = f"{panels_path.parent.name} 콘티"
-    out.write_text(render_html(data, title), encoding="utf-8")
+    from .gpu import PROJECT_ROOT
+    out.write_text(render_html(data, title, panels_path.parent, PROJECT_ROOT), encoding="utf-8")
     return out
 
 

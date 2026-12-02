@@ -60,6 +60,13 @@ def build_command(novel: str, episode: str, style: str, violence: str, model: st
     return cmd
 
 
+def build_render_command(episode: str, selection: str = "") -> list[str]:
+    cmd = [console_python(), "-u", "-m", "webtoon_ai.render", str(output_path(episode))]
+    if selection.strip():
+        cmd += ["--panels", selection.strip(), "--redo"]
+    return cmd
+
+
 def open_folder(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
     if sys.platform == "win32":
@@ -102,6 +109,7 @@ def main() -> int:
     vio_var = tk.StringVar(value=next(iter(VIOLENCE)))
     model_var = tk.StringVar(value=DEFAULT_MODEL)
     fresh_var = tk.BooleanVar(value=False)
+    redraw_var = tk.StringVar()
 
     def browse():
         f = filedialog.askopenfilename(title="소설 파일 선택",
@@ -174,6 +182,18 @@ def main() -> int:
                command=lambda: open_folder(output_path(ep_var.get()).parent)).pack(side="left")
     r += 1
 
+    ttk.Separator(frm).grid(row=r, column=0, columnspan=3, sticky="ew", pady=(0, 8))
+    r += 1
+    ttk.Label(frm, text="그림").grid(row=r, column=0, sticky="w")
+    draw_row = ttk.Frame(frm)
+    draw_row.grid(row=r, column=1, columnspan=2, sticky="w", padx=6)
+    draw_btn = ttk.Button(draw_row, text="🎨 그림 그리기")
+    draw_btn.pack(side="left")
+    ttk.Label(draw_row, text="  다시 그릴 컷:").pack(side="left")
+    ttk.Entry(draw_row, textvariable=redraw_var, width=12).pack(side="left", padx=4)
+    ttk.Label(draw_row, text="예: 3,7-9  (비우면 아직 안 그린 컷 전부)", foreground="#777").pack(side="left")
+    r += 1
+
     gpu_text = gpu.describe(cfg).replace("LLM ->", "LLM →").replace("images ->", "그림 →")
     ttk.Label(frm, text=f"GPU: {gpu_text}", foreground="#555").grid(
         row=r, column=0, columnspan=3, sticky="w")
@@ -193,6 +213,7 @@ def main() -> int:
                 if msg == "\x00done":
                     state["busy"] = False
                     start_btn.config(state="normal")
+                    draw_btn.config(state="normal")
                     stop_btn.config(state="disabled")
                     continue
                 logbox.config(state="normal")
@@ -214,16 +235,7 @@ def main() -> int:
                     log("모델 다운로드 실패. 모델 이름과 인터넷 연결을 확인하세요.")
                     return
             log("소설 → 컷 나누기 시작\n")
-            src = str(ROOT / "src")
-            pp = os.environ.get("PYTHONPATH", "")
-            env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1",
-                       PYTHONPATH=src + (os.pathsep + pp if pp else ""))
-            proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    env=env, creationflags=_NO_WINDOW)
-            state["worker"] = proc
-            for raw in proc.stdout:
-                log(raw.decode("utf-8", "replace"))
-            code = proc.wait()
+            code = stream(cmd)
             if code == 0:
                 out = output_path(ep_var.get())
                 log(f"\n완료! 결과: {out}")
@@ -242,6 +254,54 @@ def main() -> int:
             state["worker"] = None
             q.put("\x00done")
 
+    def stream(cmd: list[str]) -> int:
+        src = str(ROOT / "src")
+        pp = os.environ.get("PYTHONPATH", "")
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1",
+                   PYTHONPATH=src + (os.pathsep + pp if pp else ""))
+        proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                env=env, creationflags=_NO_WINDOW)
+        state["worker"] = proc
+        for raw in proc.stdout:
+            log(raw.decode("utf-8", "replace"))
+        return proc.wait()
+
+    def render_job(cmd: list[str]):
+        try:
+            log("\n[그림 그리기] 처음엔 그림 모델 준비에 시간이 걸려요.\n")
+            code = stream(cmd)
+            if code == 0:
+                log("\n그림 완료! '콘티 보기'로 확인하세요.")
+            elif state.get("stopped"):
+                log("\n중지됨. 다시 누르면 남은 컷부터 이어서 그려요.")
+            else:
+                log("\n실패. 위의 메시지를 확인하세요.")
+        except Exception as e:
+            log(f"\n오류: {e}")
+        finally:
+            state["worker"] = None
+            q.put("\x00done")
+
+    def draw():
+        if state["busy"]:
+            return
+        path = output_path(ep_var.get())
+        if not path.exists():
+            messagebox.showinfo("Webtoon AI", f"먼저 ▶ 시작으로 콘티를 만들어 주세요.\n({path})")
+            return
+        try:
+            from .render import parse_selection
+            parse_selection(redraw_var.get())
+        except ValueError as e:
+            messagebox.showwarning("Webtoon AI", f"컷 번호를 확인하세요: {e}")
+            return
+        state.update(busy=True, stopped=False)
+        start_btn.config(state="disabled")
+        draw_btn.config(state="disabled")
+        stop_btn.config(state="normal")
+        threading.Thread(target=render_job, args=(build_render_command(ep_var.get(), redraw_var.get()),),
+                         daemon=True).start()
+
     def start():
         if state["busy"]:
             return
@@ -253,6 +313,7 @@ def main() -> int:
                             model_var.get(), bool(cfg.get("separate_gpus")), fresh_var.get())
         state.update(busy=True, stopped=False)
         start_btn.config(state="disabled")
+        draw_btn.config(state="disabled")
         stop_btn.config(state="normal")
         threading.Thread(target=run_job, args=(cmd, model_var.get().strip() or DEFAULT_MODEL),
                          daemon=True).start()
@@ -271,6 +332,7 @@ def main() -> int:
         root.destroy()
 
     start_btn.config(command=start)
+    draw_btn.config(command=draw)
     stop_btn.config(command=stop_job)
     root.protocol("WM_DELETE_WINDOW", on_close)
 

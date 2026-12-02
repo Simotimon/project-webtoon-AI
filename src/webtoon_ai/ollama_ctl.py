@@ -147,3 +147,23 @@ def pull(model: str, log: Callable[[str], None] = print) -> bool:
         log(f"pull failed: {e}")
         return False
     return last_status == "success"
+
+
+def unload_all() -> bool:
+    """Free the VRAM of every model the server has loaded (single-GPU setups
+    do this before drawing). Returns True if something was unloaded."""
+    try:
+        loaded = [m.get("name") or m.get("model") for m in _get("/api/ps").get("models", [])]
+    except Exception:
+        return False
+    done = False
+    for name in filter(None, loaded):
+        req = urllib.request.Request(OLLAMA_URL + "/api/generate",
+                                     data=json.dumps({"model": name, "keep_alive": 0}).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(req, timeout=30).read()
+            done = True
+        except Exception:
+            pass
+    return done

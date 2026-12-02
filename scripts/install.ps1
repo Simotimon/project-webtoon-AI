@@ -1,14 +1,16 @@
 ﻿# Webtoon AI installer - run through Install.bat (double-click).
-# Installs Python 3.13 and Ollama if missing, sets up the app,
-# downloads the Gemma 3 12B model, detects the GPUs, makes shortcuts.
+# Installs Python 3.13 and Ollama if missing, sets up the app and the image
+# engine (PyTorch CUDA + diffusers), downloads Gemma 3 12B and FLUX.2 [klein] 4B,
+# detects the GPUs, makes shortcuts. Safe to re-run: finished steps are quick.
 
 # Native tools (pip, winget, ollama) write progress to stderr; check exit codes instead.
 $ErrorActionPreference = "Continue"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 $Model = "gemma3:12b"
+$ImageModel = "black-forest-labs/FLUX.2-klein-4B"
 
-function Step($n, $msg) { Write-Host ""; Write-Host "[$n/7] $msg" -ForegroundColor Cyan }
+function Step($n, $msg) { Write-Host ""; Write-Host "[$n/9] $msg" -ForegroundColor Cyan }
 function Ok($msg)   { Write-Host "  OK  $msg" -ForegroundColor Green }
 function Warn($msg) { Write-Host "  !!  $msg" -ForegroundColor Yellow }
 function Fail($msg) {
@@ -110,8 +112,21 @@ if (-not (Test-Path $venvPy)) {
 if ($LASTEXITCODE -ne 0) { Fail "앱 설치(pip)에 실패했어요. 인터넷 연결을 확인하세요." }
 Ok "완료"
 
-# ------------------------------------------------------------------ 5. gpu
-Step 5 "그래픽카드 확인"
+# ------------------------------------------------------------------ 5. image engine
+Step 5 "그림 엔진 설치 (PyTorch CUDA + diffusers, 처음엔 약 3GB)"
+$hasTorch = & $venvPy -c "import torch; print(torch.version.cuda or '')" 2>$null
+if ($LASTEXITCODE -ne 0 -or -not "$hasTorch".Trim()) {
+    # RTX 50xx needs a CUDA 12.8+ build of PyTorch (the one on PyPI for Windows is CPU-only)
+    & $venvPy -m pip install torch --index-url https://download.pytorch.org/whl/cu128 --disable-pip-version-check
+    if ($LASTEXITCODE -ne 0) { Fail "PyTorch(CUDA) 설치 실패. 인터넷 연결을 확인하고 다시 실행하세요." }
+}
+& $venvPy -m pip install -e ".[image]" --quiet --disable-pip-version-check
+if ($LASTEXITCODE -ne 0) { Fail "그림 엔진(diffusers) 설치 실패. 인터넷 연결을 확인하고 다시 실행하세요." }
+$cuda = & $venvPy -c "import torch; print(torch.cuda.is_available())" 2>$null
+if ("$cuda".Trim() -eq "True") { Ok "PyTorch CUDA 사용 가능" } else { Warn "PyTorch가 GPU를 못 찾았어요. NVIDIA 드라이버를 업데이트하세요." }
+
+# ------------------------------------------------------------------ 6. gpu
+Step 6 "그래픽카드 확인"
 & $venvPy -m webtoon_ai.gpu --write-config
 if ($LASTEXITCODE -ne 0) {
     Warn "NVIDIA 그래픽카드를 못 찾았어요. 드라이버를 설치/업데이트한 뒤 Install.bat을 다시 실행하세요."
@@ -120,8 +135,8 @@ $cfg = Get-Content (Join-Path $Root "webtoon-config.json") -Raw -ErrorAction Sil
 $llmUuid = $null
 if ($cfg -and $cfg.separate_gpus) { $llmUuid = $cfg.llm_gpu.uuid }
 
-# ------------------------------------------------------------------ 6. model
-Step 6 "Gemma 3 12B 모델 다운로드 (약 8GB, 처음 한 번만)"
+# ------------------------------------------------------------------ 7. llm model
+Step 7 "Gemma 3 12B 모델 다운로드 (약 8GB, 처음 한 번만)"
 function Ollama-Up {
     try { Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/version" -TimeoutSec 2 | Out-Null; return $true }
     catch { return $false }
@@ -137,8 +152,15 @@ if ($LASTEXITCODE -ne 0) { Fail "모델 다운로드 실패. 인터넷 연결을
 if ($startedHere) { Stop-Process -Id $startedHere.Id -Force -ErrorAction SilentlyContinue }
 Ok $Model
 
-# ------------------------------------------------------------------ 7. shortcuts
-Step 7 "바로가기 만들기"
+# ------------------------------------------------------------------ 8. image model
+Step 8 "FLUX.2 [klein] 4B 그림 모델 다운로드 (약 16GB, 처음 한 번만)"
+& $venvPy -c "from huggingface_hub import snapshot_download as d; print(d('$ImageModel'))"
+if ($LASTEXITCODE -ne 0) {
+    Warn "그림 모델 다운로드 실패. 나중에 '그림 그리기'를 처음 누를 때 다시 받아요."
+} else { Ok $ImageModel }
+
+# ------------------------------------------------------------------ 9. shortcuts
+Step 9 "바로가기 만들기"
 $pyw = Join-Path $Root ".venv\Scripts\pythonw.exe"
 $icon = Join-Path $Root "assets\webtoon-ai.ico"
 $shell = New-Object -ComObject WScript.Shell

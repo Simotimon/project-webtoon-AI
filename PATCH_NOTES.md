@@ -2,6 +2,26 @@
 
 All changes are logged here, newest first.
 
+## v0.6.0 — 2026-12-02
+Stages [2] and [3]: drawing.
+### Changed — image model
+- FLUX.2 [dev] → **FLUX.2 [klein] 4B** (`black-forest-labs/FLUX.2-klein-4B`). [dev] is 32B: even 4-bit it needs ~24 GB and the official consumer setup uses a *remote* text encoder, which breaks the local-only rule. [klein] 4B fits the 5080 (~13 GB), supports multi-reference, needs 4 steps, and is Apache 2.0 (commercial use OK). `--model klein-9b` is available (non-commercial).
+### Added
+- `webtoon_ai/render.py` / `webtoon-render`:
+  - [2] one portrait per character → `characters/refs/<id>.png` (replace with your own picture any time)
+  - [3] one image per panel → `outputs/<ep>/images/NNNN.png`, image size by shot type, the panel's characters' portraits as reference images (max 4)
+  - skips finished images (resume), `--panels 3,7-9 --redo` for new variations, seeds kept in `images/seeds.json`
+  - pins itself to the image GPU (5080) via `webtoon-config.json`; single-GPU: unloads the LLM first
+  - reference pictures normalized (RGB, size, aspect) so any user image works
+  - clear messages for out-of-memory and download errors
+- App: **🎨 그림 그리기** button + "다시 그릴 컷" field; Stop works for drawing too
+- Storyboard shows drawn panels and character portraits
+- Installer: step 5 installs PyTorch (CUDA 12.8 build for RTX 50xx) + diffusers; step 8 downloads FLUX.2 [klein] 4B (~16 GB); now 9 steps
+- `ollama_ctl.unload_all()`
+- 7 new tests (38 total); render path also verified against the real diffusers 0.43 `Flux2KleinPipeline` with a tiny random-weight model (text-only, 1 and 2 references, deterministic seeds)
+### Changed
+- Prompts tag at most 4 characters with "(reference image N)" — the model takes 4 references
+
 ## v0.5.2 — 2026-12-02
 Fixes found in the first real run (152 panels): 34 panels with no characters, speakers not linked, 70% medium shots, places named `unknown`.
 ### Added

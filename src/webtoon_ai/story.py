@@ -56,6 +56,7 @@ VIOLENCE_MODES = ["implied", "direct"]
 DEFAULT_VIOLENCE = "implied"
 CHUNK_CHARS = 2500          # novel characters per LLM call
 MAX_LINES_PER_PANEL = 2
+MAX_REFS = 4               # reference images per panel (FLUX.2 [klein])
 
 SHOT_TYPES = ["extreme close-up", "close-up", "medium", "full body", "wide", "establishing"]
 _SHOT_KEYS = {re.sub(r"[\s_-]", "", s): s for s in SHOT_TYPES}
@@ -496,7 +497,8 @@ def build_prompt(panel: dict, characters: dict[str, dict], locations: dict[str, 
     refs = [characters[c] for c in panel.get("characters", []) if c in characters]
     for i, c in enumerate(refs, 1):
         look = c.get("appearance") or "a person"
-        parts.append(f"Character {i} (reference image {i}): {look.rstrip('. ')}.")
+        tag = f" (reference image {i})" if i <= MAX_REFS else ""   # the image model takes 4 refs
+        parts.append(f"Character {i}{tag}: {look.rstrip('. ')}.")
     if panel.get("action"):
         parts.append(panel["action"].rstrip(". ") + ".")
     if panel.get("emotion"):
