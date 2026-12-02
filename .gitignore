@@ -12,3 +12,4 @@ outputs/*
 *.egg-info/
 *.tmp
 build/
+webtoon-config.json

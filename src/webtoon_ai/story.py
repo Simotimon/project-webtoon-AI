@@ -536,6 +536,15 @@ def _merge_sheets(data: dict, chars_file: list | None, locs_file: dict | None) -
         data.setdefault("locations", {}).update(locs_file)
 
 
+def _separate_gpus() -> bool:
+    """Two-GPU mode: env var override, else the installer's GPU config."""
+    env = os.environ.get(SEPARATE_GPUS_ENV, "").strip().lower()
+    if env:
+        return env in ("1", "true", "yes")
+    from .gpu import load_config
+    return bool(load_config().get("separate_gpus"))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="webtoon-story", description="Novel text -> webtoon panel JSON")
     ap.add_argument("input", help="novel .txt file (or panels.json with --rebuild)")
@@ -555,7 +564,7 @@ def main(argv=None) -> int:
     ap.add_argument("--violence", choices=VIOLENCE_MODES, default=DEFAULT_VIOLENCE,
                     help="implied: show horror through aftermath/symbols (default); direct: realistic on-panel")
     ap.add_argument("--fresh", action="store_true", help="overwrite an existing output instead of resuming")
-    separate = os.environ.get(SEPARATE_GPUS_ENV, "").strip().lower() in ("1", "true", "yes")
+    separate = _separate_gpus()
     ap.add_argument("--keep-loaded", dest="keep_loaded", action="store_true", default=separate,
                     help=f"do not unload the Ollama model at the end "
                          f"(default when {SEPARATE_GPUS_ENV}=1, i.e. LLM on its own GPU)")

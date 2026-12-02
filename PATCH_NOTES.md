@@ -2,6 +2,24 @@
 
 All changes are logged here, newest first.
 
+## v0.5.0 — 2026-12-02
+One-click install and a desktop app.
+### Added
+- **`Install.bat`** (→ `scripts/install.ps1`): installs Python 3.13 and Ollama if missing (winget), unblocks downloaded files, creates `.venv`, installs the app, detects GPUs, downloads Gemma 3 12B, makes desktop + Start-menu shortcuts. Safe to re-run.
+- **Desktop app** `webtoon_ai/app.py` (Korean UI): novel file picker, episode name, style / violence / model, fresh-run option, Start / Stop, open results folder, live log
+  - starts Ollama itself — pinned to the 5060 Ti in two-GPU mode — and stops it on exit
+  - downloads a missing model with progress
+  - Stop + Start again resumes from the last finished chunk
+- `webtoon_ai/gpu.py`: finds `nvidia-smi` (also outside PATH), lists GPUs, picks the LLM GPU (5060 Ti, else the smaller card), saves `webtoon-config.json`; `webtoon-gpu` command
+- `webtoon_ai/ollama_ctl.py`: start/stop/check the Ollama server, model check, pull via API
+- `Webtoon AI.bat` launcher, `Uninstall.bat` (keeps outputs/characters), app icon `assets/webtoon-ai.ico`
+- `webtoon-ai` GUI entry point in `pyproject.toml`
+- 10 new tests (24 total): GPU parsing/picking, config, app command building, fake Ollama server (status, tags, pull progress/errors, pinned restart)
+### Changed
+- `story.py`: unload default now also follows `webtoon-config.json` (two-GPU mode keeps Gemma loaded); `WEBTOON_SEPARATE_GPUS` still overrides
+- `setx WEBTOON_SEPARATE_GPUS 1` is no longer needed — the installer's GPU config covers it
+- README: "Install (one click, Windows)" section
+
 ## v0.4.2 — 2026-12-02
 ### Fixed
 - `start-ollama-5060ti.ps1`: "nvidia-smi not found" on PCs where `nvidia-smi.exe` is not in PATH — now also searches System32, `Program Files\NVIDIA Corporation\NVSMI` and the driver store; if still missing, lists the GPUs Windows sees

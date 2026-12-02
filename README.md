@@ -70,6 +70,9 @@ Optional: train a per-character **LoRA** (e.g. with ai-toolkit) once a main char
 ```
 project-webtoon-AI/
 ├── src/webtoon_ai/
+│   ├── app.py          # desktop app (tkinter)
+│   ├── gpu.py          # GPU detection + webtoon-config.json
+│   ├── ollama_ctl.py   # start/stop Ollama on the LLM GPU, model download
 │   ├── story.py        # [1] novel → panel JSON
 │   ├── characters.py   # [2] character reference sheets
 │   ├── panels.py       # [3] panel image generation
@@ -77,14 +80,37 @@ project-webtoon-AI/
 │   └── stitch.py       # [5] vertical strip export
 ├── characters/         # series sheets + reference images
 ├── outputs/            # generated episodes
-├── tests/              # offline tests (fake LLM)
+├── tests/              # offline tests (fake LLM / fake Ollama)
+├── scripts/            # install.ps1, uninstall.ps1, start-ollama-5060ti.ps1
+├── assets/             # app icon
+├── Install.bat         # one-click installer
+├── Webtoon AI.bat      # launch the app
+├── Uninstall.bat
 ├── docs/
 ├── pyproject.toml
 ├── requirements.txt
 └── PATCH_NOTES.md
 ```
 
-## Usage
+## Install (one click, Windows)
+
+1. Download the project (green **Code → Download ZIP** on GitHub) and unzip it somewhere permanent, e.g. `C:\AI\project-webtoon-AI`.
+2. Double-click **`Install.bat`**. It:
+   - installs **Python 3.13** and **Ollama** if they are missing (via `winget`)
+   - sets up the app in its own environment (`.venv`)
+   - detects your GPUs and saves `webtoon-config.json` (5060 Ti → LLM, 5080 → images; one GPU also works)
+   - downloads **Gemma 3 12B** (~8 GB, once)
+   - creates a **Webtoon AI** shortcut on the desktop and in the Start menu
+3. Open **Webtoon AI** from the desktop → pick a novel `.txt` → choose style / violence → **▶ 시작**.
+
+The app starts Ollama on the right GPU by itself (no extra window), downloads a missing model, shows the progress log, and stops Ollama when you close it. **■ 중지** stops a run; pressing Start again with the same settings resumes where it stopped. Results go to `outputs\<episode>\panels.json`.
+
+- Moved the folder? Run `Install.bat` again (it is safe to re-run; it also repairs a broken install).
+- `Webtoon AI.bat` in the folder opens the app too.
+- `Uninstall.bat` removes the shortcuts, `.venv` and GPU config (optionally the Gemma model). Your `outputs` and `characters` stay.
+- Windows SmartScreen may warn about the `.bat` files since they are not signed: **More info → Run anyway**.
+
+## Usage (command line)
 
 ### Setup (once)
 

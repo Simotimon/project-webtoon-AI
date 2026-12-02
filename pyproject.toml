@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "webtoon-ai"
-version = "0.4.2"
+version = "0.5.0"
 description = "Local novel-to-webtoon pipeline (Gemma 3 + FLUX.2)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -15,6 +15,10 @@ image = ["diffusers", "transformers", "accelerate", "safetensors", "huggingface_
 
 [project.scripts]
 webtoon-story = "webtoon_ai.story:main"
+webtoon-gpu = "webtoon_ai.gpu:main"
+
+[project.gui-scripts]
+webtoon-ai = "webtoon_ai.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

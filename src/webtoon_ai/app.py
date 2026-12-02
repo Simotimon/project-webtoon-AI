@@ -1,0 +1,252 @@
+"""Webtoon AI desktop app (tkinter).
+
+Pick a novel file, choose the look, press Start. The app starts Ollama on the
+right GPU, downloads the model if needed, runs stage [1] (novel -> panels)
+and streams the log. Launched from the desktop shortcut the installer makes:
+
+    pythonw -m webtoon_ai.app
+"""
+
+from __future__ import annotations
+
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+from . import __version__, gpu, ollama_ctl
+from .story import DEFAULT_MODEL
+
+ROOT = gpu.PROJECT_ROOT
+OUTPUTS = ROOT / "outputs"
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+STYLES = {"실사풍 (realistic)": "realistic", "웹툰 만화체 (webtoon)": "webtoon"}
+VIOLENCE = {"암시 연출 (implied)": "implied", "직접 묘사 (direct)": "direct"}
+
+
+# ---------------------------------------------------------------- pure helpers
+
+def episode_slug(name: str) -> str:
+    s = re.sub(r'[<>:"/\\|?*\s]+', "_", name.strip()).strip("._")
+    return s or "ep01"
+
+
+def output_path(episode: str) -> Path:
+    return OUTPUTS / episode_slug(episode) / "panels.json"
+
+
+def console_python() -> str:
+    """python.exe next to pythonw.exe, so the worker's output can be piped."""
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe":
+        alt = exe.with_name("python.exe")
+        if alt.exists():
+            return str(alt)
+    return str(exe)
+
+
+def build_command(novel: str, episode: str, style: str, violence: str, model: str,
+                  separate_gpus: bool, fresh: bool) -> list[str]:
+    cmd = [console_python(), "-u", "-m", "webtoon_ai.story", novel,
+           "-o", str(output_path(episode)), "--style", style, "--violence", violence,
+           "--model", model.strip() or DEFAULT_MODEL,
+           "--keep-loaded" if separate_gpus else "--unload"]
+    if fresh:
+        cmd.append("--fresh")
+    return cmd
+
+
+def open_folder(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        os.startfile(path)  # noqa: S606
+    else:
+        subprocess.Popen(["xdg-open", str(path)])
+
+
+# ------------------------------------------------------------------------ app
+
+def main() -> int:
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, ttk
+    from tkinter.scrolledtext import ScrolledText
+
+    cfg = gpu.load_config() or gpu.detect()
+    q: queue.Queue = queue.Queue()
+    state = {"server": None, "worker": None, "busy": False}
+
+    root = tk.Tk()
+    root.title(f"Webtoon AI  v{__version__}")
+    root.geometry("760x600")
+    root.minsize(620, 480)
+    try:
+        root.iconbitmap(str(ROOT / "assets" / "webtoon-ai.ico"))
+    except Exception:
+        pass
+
+    style = ttk.Style()
+    if "vista" in style.theme_names():
+        style.theme_use("vista")
+
+    frm = ttk.Frame(root, padding=14)
+    frm.pack(fill="both", expand=True)
+    frm.columnconfigure(1, weight=1)
+
+    novel_var = tk.StringVar()
+    ep_var = tk.StringVar(value="ep01")
+    style_var = tk.StringVar(value=next(iter(STYLES)))
+    vio_var = tk.StringVar(value=next(iter(VIOLENCE)))
+    model_var = tk.StringVar(value=DEFAULT_MODEL)
+    fresh_var = tk.BooleanVar(value=False)
+
+    def browse():
+        f = filedialog.askopenfilename(title="소설 파일 선택",
+                                       filetypes=[("텍스트 파일", "*.txt"), ("모든 파일", "*.*")])
+        if f:
+            novel_var.set(f)
+            if ep_var.get() == "ep01":
+                ep_var.set(episode_slug(Path(f).stem))
+
+    r = 0
+    ttk.Label(frm, text="소설 파일").grid(row=r, column=0, sticky="w", pady=4)
+    ttk.Entry(frm, textvariable=novel_var).grid(row=r, column=1, sticky="ew", padx=6)
+    ttk.Button(frm, text="찾아보기…", command=browse).grid(row=r, column=2)
+    r += 1
+    ttk.Label(frm, text="에피소드 이름").grid(row=r, column=0, sticky="w", pady=4)
+    ttk.Entry(frm, textvariable=ep_var, width=24).grid(row=r, column=1, sticky="w", padx=6)
+    r += 1
+    ttk.Label(frm, text="그림체").grid(row=r, column=0, sticky="w", pady=4)
+    ttk.Combobox(frm, textvariable=style_var, values=list(STYLES), state="readonly",
+                 width=28).grid(row=r, column=1, sticky="w", padx=6)
+    r += 1
+    ttk.Label(frm, text="폭력 표현").grid(row=r, column=0, sticky="w", pady=4)
+    ttk.Combobox(frm, textvariable=vio_var, values=list(VIOLENCE), state="readonly",
+                 width=28).grid(row=r, column=1, sticky="w", padx=6)
+    r += 1
+    ttk.Label(frm, text="LLM 모델").grid(row=r, column=0, sticky="w", pady=4)
+    ttk.Entry(frm, textvariable=model_var, width=28).grid(row=r, column=1, sticky="w", padx=6)
+    r += 1
+    ttk.Checkbutton(frm, text="처음부터 다시 만들기 (기존 결과 덮어쓰기)",
+                    variable=fresh_var).grid(row=r, column=1, sticky="w", padx=6, pady=(2, 8))
+    r += 1
+
+    btns = ttk.Frame(frm)
+    btns.grid(row=r, column=0, columnspan=3, sticky="w", pady=(0, 8))
+    start_btn = ttk.Button(btns, text="▶ 시작")
+    stop_btn = ttk.Button(btns, text="■ 중지", state="disabled")
+    start_btn.pack(side="left")
+    stop_btn.pack(side="left", padx=6)
+    ttk.Button(btns, text="결과 폴더 열기",
+               command=lambda: open_folder(output_path(ep_var.get()).parent)).pack(side="left")
+    r += 1
+
+    gpu_text = gpu.describe(cfg).replace("LLM ->", "LLM →").replace("images ->", "그림 →")
+    ttk.Label(frm, text=f"GPU: {gpu_text}", foreground="#555").grid(
+        row=r, column=0, columnspan=3, sticky="w")
+    r += 1
+
+    logbox = ScrolledText(frm, height=18, font=("Consolas", 10), state="disabled", wrap="word")
+    logbox.grid(row=r, column=0, columnspan=3, sticky="nsew", pady=(6, 0))
+    frm.rowconfigure(r, weight=1)
+
+    def log(msg: str):
+        q.put(msg)
+
+    def pump():
+        try:
+            while True:
+                msg = q.get_nowait()
+                if msg == "\x00done":
+                    state["busy"] = False
+                    start_btn.config(state="normal")
+                    stop_btn.config(state="disabled")
+                    continue
+                logbox.config(state="normal")
+                logbox.insert("end", msg.rstrip() + "\n")
+                logbox.see("end")
+                logbox.config(state="disabled")
+        except queue.Empty:
+            pass
+        root.after(100, pump)
+
+    def run_job(cmd: list[str], model: str):
+        try:
+            OUTPUTS.mkdir(exist_ok=True)
+            if not state["server"] or state["server"].poll() is not None:
+                state["server"] = ollama_ctl.ensure_server(cfg, log, OUTPUTS / "ollama.log")
+            if not ollama_ctl.has_model(model):
+                log(f"모델 다운로드 중: {model} (처음 한 번만, 몇 분 걸려요)")
+                if not ollama_ctl.pull(model, log):
+                    log("모델 다운로드 실패. 모델 이름과 인터넷 연결을 확인하세요.")
+                    return
+            log("소설 → 컷 나누기 시작\n")
+            src = str(ROOT / "src")
+            pp = os.environ.get("PYTHONPATH", "")
+            env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1",
+                       PYTHONPATH=src + (os.pathsep + pp if pp else ""))
+            proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    env=env, creationflags=_NO_WINDOW)
+            state["worker"] = proc
+            for raw in proc.stdout:
+                log(raw.decode("utf-8", "replace"))
+            code = proc.wait()
+            if code == 0:
+                log(f"\n완료! 결과: {output_path(ep_var.get())}")
+            elif state.get("stopped"):
+                log("\n중지됨. 같은 설정으로 다시 시작하면 멈춘 곳부터 이어서 해요.")
+            else:
+                log("\n실패. 위의 메시지를 확인하세요.")
+        except Exception as e:
+            log(f"\n오류: {e}")
+        finally:
+            state["worker"] = None
+            q.put("\x00done")
+
+    def start():
+        if state["busy"]:
+            return
+        novel = novel_var.get().strip()
+        if not novel or not Path(novel).is_file():
+            messagebox.showwarning("Webtoon AI", "소설 파일(.txt)을 먼저 골라주세요.")
+            return
+        cmd = build_command(novel, ep_var.get(), STYLES[style_var.get()], VIOLENCE[vio_var.get()],
+                            model_var.get(), bool(cfg.get("separate_gpus")), fresh_var.get())
+        state.update(busy=True, stopped=False)
+        start_btn.config(state="disabled")
+        stop_btn.config(state="normal")
+        threading.Thread(target=run_job, args=(cmd, model_var.get().strip() or DEFAULT_MODEL),
+                         daemon=True).start()
+
+    def stop_job():
+        proc = state.get("worker")
+        if proc and proc.poll() is None:
+            state["stopped"] = True
+            proc.terminate()
+
+    def on_close():
+        if state["busy"] and not messagebox.askyesno("Webtoon AI", "작업 중이에요. 중지하고 닫을까요?"):
+            return
+        stop_job()
+        ollama_ctl.stop(state.get("server"))
+        root.destroy()
+
+    start_btn.config(command=start)
+    stop_btn.config(command=stop_job)
+    root.protocol("WM_DELETE_WINDOW", on_close)
+
+    if not cfg.get("gpus"):
+        log("NVIDIA 그래픽카드를 못 찾았어요. 드라이버를 확인하세요.")
+    if not ollama_ctl.find_ollama():
+        log("Ollama가 설치돼 있지 않아요. Install.bat을 다시 실행하세요.")
+    log("소설 파일을 고르고 ▶ 시작을 누르세요.")
+    pump()
+    root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
