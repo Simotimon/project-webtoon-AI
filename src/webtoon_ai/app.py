@@ -17,7 +17,7 @@ import sys
 import threading
 from pathlib import Path
 
-from . import __version__, gpu, ollama_ctl
+from . import __version__, gpu, ollama_ctl, storyboard
 from .story import DEFAULT_MODEL
 
 ROOT = gpu.PROJECT_ROOT
@@ -140,6 +140,17 @@ def main() -> int:
     stop_btn = ttk.Button(btns, text="■ 중지", state="disabled")
     start_btn.pack(side="left")
     stop_btn.pack(side="left", padx=6)
+    def show_board():
+        path = output_path(ep_var.get())
+        if not path.exists():
+            messagebox.showinfo("Webtoon AI", f"아직 콘티가 없어요.\n먼저 ▶ 시작으로 만들어 주세요.\n\n({path})")
+            return
+        try:
+            storyboard.open_in_browser(storyboard.write_storyboard(path))
+        except Exception as e:
+            messagebox.showerror("Webtoon AI", f"콘티를 열 수 없어요: {e}")
+
+    ttk.Button(btns, text="콘티 보기", command=show_board).pack(side="left", padx=(0, 6))
     ttk.Button(btns, text="결과 폴더 열기",
                command=lambda: open_folder(output_path(ep_var.get()).parent)).pack(side="left")
     r += 1
@@ -195,7 +206,13 @@ def main() -> int:
                 log(raw.decode("utf-8", "replace"))
             code = proc.wait()
             if code == 0:
-                log(f"\n완료! 결과: {output_path(ep_var.get())}")
+                out = output_path(ep_var.get())
+                log(f"\n완료! 결과: {out}")
+                try:
+                    board = storyboard.write_storyboard(out)
+                    log(f"콘티: {board}  ('콘티 보기' 버튼으로 열기)")
+                except Exception as e:
+                    log(f"콘티 만들기 실패: {e}")
             elif state.get("stopped"):
                 log("\n중지됨. 같은 설정으로 다시 시작하면 멈춘 곳부터 이어서 해요.")
             else:

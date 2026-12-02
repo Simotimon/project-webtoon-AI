@@ -1,0 +1,208 @@
+{
+  "version": 3,
+  "style": "Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere",
+  "violence": "implied",
+  "characters": [
+    {
+      "id": "junho",
+      "name": "준호",
+      "aliases": [
+        "한준호",
+        "한 일병"
+      ],
+      "appearance": "19-year-old Korean man, thin, buzz-cut black hair, tired eyes, mud-stained olive field uniform, dented helmet"
+    },
+    {
+      "id": "sergeant",
+      "name": "박 병장",
+      "aliases": [
+        "박상철"
+      ],
+      "appearance": "26-year-old Korean man, broad shoulders, short stubble, scar on left eyebrow, worn olive field uniform, rifle sling over shoulder"
+    },
+    {
+      "id": "girl",
+      "name": "소녀",
+      "aliases": [],
+      "appearance": "about 9 years old, short uneven black hair, oversized grey wool coat, bare feet wrapped in cloth"
+    }
+  ],
+  "locations": {
+    "ruined village": {
+      "name": "ruined village",
+      "detail": "collapsed clay-brick houses, burnt roof beams, a broken well in the square"
+    },
+    "trench": {
+      "name": "trench",
+      "detail": "narrow muddy trench reinforced with logs and sandbags, puddles of rainwater"
+    }
+  },
+  "panels": [
+    {
+      "id": 1,
+      "shot": "establishing",
+      "characters": [],
+      "location": "ruined village",
+      "time_light": "early morning, grey overcast sky, thin smoke rising",
+      "action": "The whole village lies in ruins, nothing moves",
+      "emotion": "silent, desolate",
+      "narration": "포성이 멎은 건 새벽 다섯 시였다.",
+      "dialogue": [],
+      "prompt_override": null,
+      "prompt": "Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere. An establishing shot. The whole village lies in ruins, nothing moves. Expression and mood: silent, desolate. Setting: ruined village, collapsed clay-brick houses, burnt roof beams, a broken well in the square; early morning, grey overcast sky, thin smoke rising. Clean artwork without any lettering or speech bubbles."
+    },
+    {
+      "id": 2,
+      "shot": "medium",
+      "characters": [
+        "junho",
+        "sergeant"
+      ],
+      "location": "trench",
+      "time_light": "early morning, cold blue light",
+      "action": "Two soldiers lean against the sandbags, junho clutches his rifle with shaking hands",
+      "emotion": "exhausted, wary",
+      "narration": "",
+      "dialogue": [
+        {
+          "speaker": "junho",
+          "text": "…끝난 겁니까?"
+        },
+        {
+          "speaker": "sergeant",
+          "text": "조용할 때가 제일 위험한 거다."
+        }
+      ],
+      "prompt_override": null,
+      "prompt": "Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere. A medium shot. Character 1 (reference image 1): 19-year-old Korean man, thin, buzz-cut black hair, tired eyes, mud-stained olive field uniform, dented helmet. Character 2 (reference image 2): 26-year-old Korean man, broad shoulders, short stubble, scar on left eyebrow, worn olive field uniform, rifle sling over shoulder. Two soldiers lean against the sandbags, junho clutches his rifle with shaking hands. Expression and mood: exhausted, wary. Setting: trench, narrow muddy trench reinforced with logs and sandbags, puddles of rainwater; early morning, cold blue light. Clean artwork without any lettering or speech bubbles."
+    },
+    {
+      "id": 3,
+      "shot": "extreme close-up",
+      "characters": [
+        "junho"
+      ],
+      "location": "trench",
+      "time_light": "cold blue light",
+      "action": "junho's trembling fingers holding a creased family photo",
+      "emotion": "homesick",
+      "narration": "",
+      "dialogue": [],
+      "prompt_override": null,
+      "prompt": "Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere. An extreme close-up shot. Character 1 (reference image 1): 19-year-old Korean man, thin, buzz-cut black hair, tired eyes, mud-stained olive field uniform, dented helmet. junho's trembling fingers holding a creased family photo. Expression and mood: homesick. Setting: trench, narrow muddy trench reinforced with logs and sandbags, puddles of rainwater; cold blue light. Clean artwork without any lettering or speech bubbles."
+    },
+    {
+      "id": 4,
+      "shot": "wide",
+      "characters": [
+        "junho",
+        "sergeant"
+      ],
+      "location": "ruined village",
+      "time_light": "morning, pale light through dust",
+      "action": "The two soldiers walk slowly through the empty square, rifles lowered",
+      "emotion": "tense",
+      "narration": "마을엔 아무도 없었다. 아니, 없어야 했다.",
+      "dialogue": [],
+      "prompt_override": null,
+      "prompt": "Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere. A wide shot. Character 1 (reference image 1): 19-year-old Korean man, thin, buzz-cut black hair, tired eyes, mud-stained olive field uniform, dented helmet. Character 2 (reference image 2): 26-year-old Korean man, broad shoulders, short stubble, scar on left eyebrow, worn olive field uniform, rifle sling over shoulder. The two soldiers walk slowly through the empty square, rifles lowered. Expression and mood: tense. Setting: ruined village, collapsed clay-brick houses, burnt roof beams, a broken well in the square; morning, pale light through dust. Clean artwork without any lettering or speech bubbles."
+    },
+    {
+      "id": 5,
+      "shot": "close-up",
+      "characters": [],
+      "location": "ruined village",
+      "time_light": "morning",
+      "action": "A single small shoe lies in the ash next to the broken well",
+      "emotion": "heavy silence",
+      "narration": "",
+      "dialogue": [],
+      "prompt_override": null,
+      "prompt": "Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere. A close-up shot. A single small shoe lies in the ash next to the broken well. Expression and mood: heavy silence. Setting: ruined village, collapsed clay-brick houses, burnt roof beams, a broken well in the square; morning. Clean artwork without any lettering or speech bubbles."
+    },
+    {
+      "id": 6,
+      "shot": "full body",
+      "characters": [
+        "girl"
+      ],
+      "location": "ruined village",
+      "time_light": "morning, dust in the air",
+      "action": "A small girl stands in a doorway of a collapsed house, staring at the soldiers",
+      "emotion": "frightened, frozen",
+      "narration": "",
+      "dialogue": [],
+      "prompt_override": null,
+      "prompt": "Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere. A full body shot. Character 1 (reference image 1): about 9 years old, short uneven black hair, oversized grey wool coat, bare feet wrapped in cloth. A small girl stands in a doorway of a collapsed house, staring at the soldiers. Expression and mood: frightened, frozen. Setting: ruined village, collapsed clay-brick houses, burnt roof beams, a broken well in the square; morning, dust in the air. Clean artwork without any lettering or speech bubbles."
+    },
+    {
+      "id": 7,
+      "shot": "close-up",
+      "characters": [
+        "junho"
+      ],
+      "location": "ruined village",
+      "time_light": "morning",
+      "action": "junho slowly lowers his rifle",
+      "emotion": "shocked, conflicted",
+      "narration": "",
+      "dialogue": [
+        {
+          "speaker": "junho",
+          "text": "병장님… 애가…"
+        }
+      ],
+      "prompt_override": null,
+      "prompt": "Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere. A close-up shot. Character 1 (reference image 1): 19-year-old Korean man, thin, buzz-cut black hair, tired eyes, mud-stained olive field uniform, dented helmet. junho slowly lowers his rifle. Expression and mood: shocked, conflicted. Setting: ruined village, collapsed clay-brick houses, burnt roof beams, a broken well in the square; morning. Clean artwork without any lettering or speech bubbles."
+    },
+    {
+      "id": 8,
+      "shot": "medium",
+      "characters": [
+        "sergeant",
+        "girl"
+      ],
+      "location": "ruined village",
+      "time_light": "morning",
+      "action": "The sergeant kneels down to the girl's eye level and offers a piece of hardtack",
+      "emotion": "gentle, sad",
+      "narration": "",
+      "dialogue": [
+        {
+          "speaker": "sergeant",
+          "text": "괜찮아. 우린 안 해쳐."
+        },
+        {
+          "speaker": "girl",
+          "text": "…엄마는요?"
+        }
+      ],
+      "prompt_override": null,
+      "prompt": "Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere. A medium shot. Character 1 (reference image 1): 26-year-old Korean man, broad shoulders, short stubble, scar on left eyebrow, worn olive field uniform, rifle sling over shoulder. Character 2 (reference image 2): about 9 years old, short uneven black hair, oversized grey wool coat, bare feet wrapped in cloth. The sergeant kneels down to the girl's eye level and offers a piece of hardtack. Expression and mood: gentle, sad. Setting: ruined village, collapsed clay-brick houses, burnt roof beams, a broken well in the square; morning. Clean artwork without any lettering or speech bubbles."
+    },
+    {
+      "id": 9,
+      "shot": "close-up",
+      "characters": [
+        "sergeant"
+      ],
+      "location": "ruined village",
+      "time_light": "morning",
+      "action": "The sergeant kneels down to the girl's eye level and offers a piece of hardtack",
+      "emotion": "gentle, sad",
+      "narration": "",
+      "dialogue": [
+        {
+          "speaker": "sergeant",
+          "text": "……"
+        }
+      ],
+      "prompt_override": null,
+      "prompt": "Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere. A close-up shot. Character 1 (reference image 1): 26-year-old Korean man, broad shoulders, short stubble, scar on left eyebrow, worn olive field uniform, rifle sling over shoulder. The sergeant kneels down to the girl's eye level and offers a piece of hardtack. Expression and mood: gentle, sad. Setting: ruined village, collapsed clay-brick houses, burnt roof beams, a broken well in the square; morning. Clean artwork without any lettering or speech bubbles."
+    }
+  ],
+  "progress": {
+    "chunks_done": 1,
+    "chunks_total": 1
+  }
+}

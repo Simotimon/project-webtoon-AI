@@ -74,6 +74,7 @@ project-webtoon-AI/
 │   ├── gpu.py          # GPU detection + webtoon-config.json
 │   ├── ollama_ctl.py   # start/stop Ollama on the LLM GPU, model download
 │   ├── story.py        # [1] novel → panel JSON
+│   ├── storyboard.py   # panels.json → storyboard.html preview
 │   ├── characters.py   # [2] character reference sheets
 │   ├── panels.py       # [3] panel image generation
 │   ├── lettering.py    # [4] speech bubbles / text
@@ -102,6 +103,8 @@ project-webtoon-AI/
    - downloads **Gemma 3 12B** (~8 GB, once)
    - creates a **Webtoon AI** shortcut on the desktop and in the Start menu
 3. Open **Webtoon AI** from the desktop → pick a novel `.txt` → choose style / violence → **▶ 시작**.
+
+**콘티 보기** opens the storyboard (`storyboard.html`) in your browser — a vertical, webtoon-style preview of every panel with its narration and dialogue (no images yet). See [docs/sample/storyboard.html](docs/sample/storyboard.html) for an example.
 
 The app starts Ollama on the right GPU by itself (no extra window), downloads a missing model, shows the progress log, and stops Ollama when you close it. **■ 중지** stops a run; pressing Start again with the same settings resumes where it stopped. Results go to `outputs\<episode>\panels.json`.
 
@@ -181,6 +184,14 @@ Panel format:
 ```
 
 `characters` is also the order of reference images for the image stage (Character 1 = reference image 1).
+
+### Storyboard preview
+
+```powershell
+webtoon-board outputs/ep01/panels.json
+```
+
+Writes `storyboard.html` next to the JSON and opens it.
 
 ### Tests
 

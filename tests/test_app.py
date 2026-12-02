@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from webtoon_ai import app, gpu, ollama_ctl  # noqa: E402
+from webtoon_ai import app, gpu, ollama_ctl, storyboard  # noqa: E402
 
 SMI_TWO = """0, NVIDIA GeForce RTX 5080, GPU-aaaa-5080, 16303
 1, NVIDIA GeForce RTX 5060 Ti, GPU-bbbb-5060ti, 16311
@@ -66,6 +66,43 @@ class AppHelperTests(unittest.TestCase):
         self.assertIn("--unload", cmd)
         self.assertIn("--fresh", cmd)
         self.assertIn("my:model", cmd)
+
+
+class StoryboardTests(unittest.TestCase):
+    DATA = {
+        "style": "Cinematic", "violence": "implied",
+        "characters": [{"id": "minsu", "name": "민수", "appearance": "young soldier"},
+                       {"id": "x", "name": "<script>alert(1)</script>", "appearance": ""}],
+        "locations": {"trench": {"name": "trench", "detail": "mud"}},
+        "panels": [
+            {"id": 1, "shot": "wide", "characters": ["minsu"], "location": "trench",
+             "action": "crouches & waits", "narration": "포성이 멎었다.",
+             "dialogue": [{"speaker": "minsu", "text": "\"조용하네\""}], "prompt": "P1", "prompt_override": None},
+            {"id": 2, "characters": ["ghost"], "dialogue": [], "prompt": "P2", "prompt_override": "MY PROMPT"},
+        ],
+        "progress": {"chunks_done": 1, "chunks_total": 3},
+    }
+
+    def test_render(self):
+        h = storyboard.render_html(self.DATA, "ep01 콘티")
+        self.assertIn("포성이 멎었다.", h)
+        self.assertIn("&quot;조용하네&quot;", h)
+        self.assertIn("crouches &amp; waits", h)
+        self.assertNotIn("<script>alert", h)                    # escaped
+        self.assertIn("MY PROMPT", h)
+        self.assertNotIn(">P2<", h)                             # override wins
+        self.assertIn("1/3", h)                                 # unfinished warning
+        self.assertIn("외모 설정 없음", h)
+        self.assertIn("--r:48%", h)                             # wide frame
+
+    def test_write(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d, "ep01", "panels.json")
+            p.parent.mkdir()
+            p.write_text(json.dumps(self.DATA, ensure_ascii=False), encoding="utf-8")
+            out = storyboard.write_storyboard(p)
+            self.assertEqual(out.name, "storyboard.html")
+            self.assertIn("ep01 콘티", out.read_text(encoding="utf-8"))
 
 
 class FakeOllama(BaseHTTPRequestHandler):

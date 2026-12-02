@@ -2,6 +2,18 @@
 
 All changes are logged here, newest first.
 
+## v0.5.1 — 2026-12-02
+Storyboard (콘티) preview.
+### Added
+- `webtoon_ai/storyboard.py`: `panels.json` → `storyboard.html`, a vertical webtoon-style preview that opens in any browser (offline)
+  - cast and location sheets at the top (flags characters with no appearance)
+  - each panel: number, shot type, characters, narration box, an empty frame sized by shot type with action / emotion / place / light, dialogue bubbles, collapsible image prompt (marks manual overrides)
+  - warns when the episode is unfinished (stopped mid-way)
+- App: **콘티 보기** button; the storyboard is also written automatically after a successful run
+- `webtoon-board` command (`webtoon-board outputs/ep01/panels.json`)
+- `docs/sample/`: sample anti-war episode (`panels.json` + `storyboard.html`)
+- 2 new tests (26 total)
+
 ## v0.5.0 — 2026-12-02
 One-click install and a desktop app.
 ### Added

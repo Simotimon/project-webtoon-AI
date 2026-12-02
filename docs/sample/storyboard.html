@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>샘플 콘티</title>
+<style>
+:root { --bg:#16181c; --card:#1f2228; --frame:#2a2e35; --line:#3a3f48; --fg:#e6e3dd;
+        --muted:#9a968e; --accent:#c9a46a; --bubble:#f3f1ec; --bubble-fg:#1b1b1b; --narr:#2f2a22; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg);
+       font:15px/1.6 "Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif; }
+main { max-width:720px; margin:0 auto; padding:24px 16px 80px; }
+h1 { font-size:22px; margin:0 0 4px; }
+.sub { color:var(--muted); font-size:13px; margin:0 0 18px; }
+.warn { background:#4a2f1e; padding:8px 12px; border-radius:8px; }
+.sheets { display:grid; gap:12px; grid-template-columns:1fr 1fr; margin-bottom:28px; }
+@media (max-width:600px) { .sheets { grid-template-columns:1fr; } }
+.sheet { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+.sheet h2 { font-size:13px; color:var(--accent); margin:0 0 6px; letter-spacing:.05em; }
+.sheet ul { list-style:none; margin:0; padding:0; font-size:13px; }
+.sheet li { padding:5px 0; border-top:1px solid var(--line); }
+.sheet li:first-child { border-top:0; }
+.sheet li span { display:block; color:var(--muted); }
+code { color:var(--muted); font-size:11px; }
+.panel { margin:0 0 34px; }
+.panel header { display:flex; gap:8px; align-items:center; font-size:12px; color:var(--muted); margin-bottom:6px; }
+.num { color:var(--accent); font-weight:700; }
+.shot { border:1px solid var(--line); border-radius:99px; padding:0 8px; }
+.cast { margin-left:auto; color:var(--fg); }
+.narr { background:var(--narr); border-left:3px solid var(--accent); padding:8px 12px; margin-bottom:6px;
+        font-style:italic; }
+.frame { position:relative; width:100%; padding-top:var(--r); background:var(--frame);
+         border:2px solid #0b0c0e; outline:1px solid var(--line); }
+.inner { position:absolute; inset:0; padding:16px 18px; display:flex; flex-direction:column;
+         justify-content:center; text-align:center; overflow:auto; }
+.action { margin:0 0 6px; font-size:15px; }
+.emotion { margin:0 0 6px; color:var(--accent); font-size:13px; }
+.meta { margin:0; color:var(--muted); font-size:12px; }
+.dialogue { margin-top:8px; display:flex; flex-direction:column; gap:6px; }
+.line { display:flex; gap:8px; align-items:flex-start; }
+.who { flex:0 0 auto; font-size:12px; color:var(--muted); padding-top:6px; min-width:3em; text-align:right; }
+.bubble { background:var(--bubble); color:var(--bubble-fg); border-radius:16px; padding:6px 14px; }
+details { margin-top:6px; font-size:12px; color:var(--muted); }
+details p { margin:6px 0 0; font-family:Consolas,monospace; white-space:pre-wrap; }
+.ovr { color:var(--accent); }
+</style></head>
+<body><main>
+<h1>샘플 콘티 — 반전 웹툰 예시</h1>
+<p class="sub">컷 9개 · 인물 3명 · 장소 2곳 · 폭력 표현: implied
+<br>그림체: Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere</p>
+
+<section class="sheets">
+  <div class="sheet"><h2>등장인물</h2><ul><li><b>준호</b> <code>junho</code><span>19-year-old Korean man, thin, buzz-cut black hair, tired eyes, mud-stained olive field uniform, dented helmet</span></li><li><b>박 병장</b> <code>sergeant</code><span>26-year-old Korean man, broad shoulders, short stubble, scar on left eyebrow, worn olive field uniform, rifle sling over shoulder</span></li><li><b>소녀</b> <code>girl</code><span>about 9 years old, short uneven black hair, oversized grey wool coat, bare feet wrapped in cloth</span></li></ul></div>
+  <div class="sheet"><h2>장소</h2><ul><li><b>ruined village</b><span>collapsed clay-brick houses, burnt roof beams, a broken well in the square</span></li><li><b>trench</b><span>narrow muddy trench reinforced with logs and sandbags, puddles of rainwater</span></li></ul></div>
+</section>
+
+<article class="panel" id="p1">
+  <header><span class="num">#1</span><span class="shot">설정샷</span>
+  <span class="cast">인물 없음</span></header>
+  <div class="narr">포성이 멎은 건 새벽 다섯 시였다.</div>
+  <div class="frame" style="--r:42%">
+    <div class="inner">
+      <p class="action">The whole village lies in ruins, nothing moves</p>
+      <p class="emotion">silent, desolate</p>
+      <p class="meta">📍 ruined village &nbsp; 🕒 early morning, grey overcast sky, thin smoke rising</p>
+    </div>
+  </div>
+  
+  <details><summary>그림 프롬프트 </summary><p>Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere. An establishing shot. The whole village lies in ruins, nothing moves. Expression and mood: silent, desolate. Setting: ruined village, collapsed clay-brick houses, burnt roof beams, a broken well in the square; early morning, grey overcast sky, thin smoke rising. Clean artwork without any lettering or speech bubbles.</p></details>
+</article>
+<article class="panel" id="p2">
+  <header><span class="num">#2</span><span class="shot">미디엄</span>
+  <span class="cast">준호 · 박 병장</span></header>
+  
+  <div class="frame" style="--r:60%">
+    <div class="inner">
+      <p class="action">Two soldiers lean against the sandbags, junho clutches his rifle with shaking hands</p>
+      <p class="emotion">exhausted, wary</p>
+      <p class="meta">📍 trench &nbsp; 🕒 early morning, cold blue light</p>
+    </div>
+  </div>
+  <div class="dialogue"><div class="line"><span class="who">준호</span><span class="bubble">…끝난 겁니까?</span></div><div class="line"><span class="who">박 병장</span><span class="bubble">조용할 때가 제일 위험한 거다.</span></div></div>
+  <details><summary>그림 프롬프트 </summary><p>Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere. A medium shot. Character 1 (reference image 1): 19-year-old Korean man, thin, buzz-cut black hair, tired eyes, mud-stained olive field uniform, dented helmet. Character 2 (reference image 2): 26-year-old Korean man, broad shoulders, short stubble, scar on left eyebrow, worn olive field uniform, rifle sling over shoulder. Two soldiers lean against the sandbags, junho clutches his rifle with shaking hands. Expression and mood: exhausted, wary. Setting: trench, narrow muddy trench reinforced with logs and sandbags, puddles of rainwater; early morning, cold blue light. Clean artwork without any lettering or speech bubbles.</p></details>
+</article>
+<article class="panel" id="p3">
+  <header><span class="num">#3</span><span class="shot">익스트림 클로즈업</span>
+  <span class="cast">준호</span></header>
+  
+  <div class="frame" style="--r:38%">
+    <div class="inner">
+      <p class="action">junho&#x27;s trembling fingers holding a creased family photo</p>
+      <p class="emotion">homesick</p>
+      <p class="meta">📍 trench &nbsp; 🕒 cold blue light</p>
+    </div>
+  </div>
+  
+  <details><summary>그림 프롬프트 </summary><p>Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere. An extreme close-up shot. Character 1 (reference image 1): 19-year-old Korean man, thin, buzz-cut black hair, tired eyes, mud-stained olive field uniform, dented helmet. junho&#x27;s trembling fingers holding a creased family photo. Expression and mood: homesick. Setting: trench, narrow muddy trench reinforced with logs and sandbags, puddles of rainwater; cold blue light. Clean artwork without any lettering or speech bubbles.</p></details>
+</article>
+<article class="panel" id="p4">
+  <header><span class="num">#4</span><span class="shot">와이드</span>
+  <span class="cast">준호 · 박 병장</span></header>
+  <div class="narr">마을엔 아무도 없었다. 아니, 없어야 했다.</div>
+  <div class="frame" style="--r:48%">
+    <div class="inner">
+      <p class="action">The two soldiers walk slowly through the empty square, rifles lowered</p>
+      <p class="emotion">tense</p>
+      <p class="meta">📍 ruined village &nbsp; 🕒 morning, pale light through dust</p>
+    </div>
+  </div>
+  
+  <details><summary>그림 프롬프트 </summary><p>Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere. A wide shot. Character 1 (reference image 1): 19-year-old Korean man, thin, buzz-cut black hair, tired eyes, mud-stained olive field uniform, dented helmet. Character 2 (reference image 2): 26-year-old Korean man, broad shoulders, short stubble, scar on left eyebrow, worn olive field uniform, rifle sling over shoulder. The two soldiers walk slowly through the empty square, rifles lowered. Expression and mood: tense. Setting: ruined village, collapsed clay-brick houses, burnt roof beams, a broken well in the square; morning, pale light through dust. Clean artwork without any lettering or speech bubbles.</p></details>
+</article>
+<article class="panel" id="p5">
+  <header><span class="num">#5</span><span class="shot">클로즈업</span>
+  <span class="cast">인물 없음</span></header>
+  
+  <div class="frame" style="--r:54%">
+    <div class="inner">
+      <p class="action">A single small shoe lies in the ash next to the broken well</p>
+      <p class="emotion">heavy silence</p>
+      <p class="meta">📍 ruined village &nbsp; 🕒 morning</p>
+    </div>
+  </div>
+  
+  <details><summary>그림 프롬프트 </summary><p>Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere. A close-up shot. A single small shoe lies in the ash next to the broken well. Expression and mood: heavy silence. Setting: ruined village, collapsed clay-brick houses, burnt roof beams, a broken well in the square; morning. Clean artwork without any lettering or speech bubbles.</p></details>
+</article>
+<article class="panel" id="p6">
+  <header><span class="num">#6</span><span class="shot">풀샷</span>
+  <span class="cast">소녀</span></header>
+  
+  <div class="frame" style="--r:80%">
+    <div class="inner">
+      <p class="action">A small girl stands in a doorway of a collapsed house, staring at the soldiers</p>
+      <p class="emotion">frightened, frozen</p>
+      <p class="meta">📍 ruined village &nbsp; 🕒 morning, dust in the air</p>
+    </div>
+  </div>
+  
+  <details><summary>그림 프롬프트 </summary><p>Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere. A full body shot. Character 1 (reference image 1): about 9 years old, short uneven black hair, oversized grey wool coat, bare feet wrapped in cloth. A small girl stands in a doorway of a collapsed house, staring at the soldiers. Expression and mood: frightened, frozen. Setting: ruined village, collapsed clay-brick houses, burnt roof beams, a broken well in the square; morning, dust in the air. Clean artwork without any lettering or speech bubbles.</p></details>
+</article>
+<article class="panel" id="p7">
+  <header><span class="num">#7</span><span class="shot">클로즈업</span>
+  <span class="cast">준호</span></header>
+  
+  <div class="frame" style="--r:54%">
+    <div class="inner">
+      <p class="action">junho slowly lowers his rifle</p>
+      <p class="emotion">shocked, conflicted</p>
+      <p class="meta">📍 ruined village &nbsp; 🕒 morning</p>
+    </div>
+  </div>
+  <div class="dialogue"><div class="line"><span class="who">준호</span><span class="bubble">병장님… 애가…</span></div></div>
+  <details><summary>그림 프롬프트 </summary><p>Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere. A close-up shot. Character 1 (reference image 1): 19-year-old Korean man, thin, buzz-cut black hair, tired eyes, mud-stained olive field uniform, dented helmet. junho slowly lowers his rifle. Expression and mood: shocked, conflicted. Setting: ruined village, collapsed clay-brick houses, burnt roof beams, a broken well in the square; morning. Clean artwork without any lettering or speech bubbles.</p></details>
+</article>
+<article class="panel" id="p8">
+  <header><span class="num">#8</span><span class="shot">미디엄</span>
+  <span class="cast">박 병장 · 소녀</span></header>
+  
+  <div class="frame" style="--r:60%">
+    <div class="inner">
+      <p class="action">The sergeant kneels down to the girl&#x27;s eye level and offers a piece of hardtack</p>
+      <p class="emotion">gentle, sad</p>
+      <p class="meta">📍 ruined village &nbsp; 🕒 morning</p>
+    </div>
+  </div>
+  <div class="dialogue"><div class="line"><span class="who">박 병장</span><span class="bubble">괜찮아. 우린 안 해쳐.</span></div><div class="line"><span class="who">소녀</span><span class="bubble">…엄마는요?</span></div></div>
+  <details><summary>그림 프롬프트 </summary><p>Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere. A medium shot. Character 1 (reference image 1): 26-year-old Korean man, broad shoulders, short stubble, scar on left eyebrow, worn olive field uniform, rifle sling over shoulder. Character 2 (reference image 2): about 9 years old, short uneven black hair, oversized grey wool coat, bare feet wrapped in cloth. The sergeant kneels down to the girl&#x27;s eye level and offers a piece of hardtack. Expression and mood: gentle, sad. Setting: ruined village, collapsed clay-brick houses, burnt roof beams, a broken well in the square; morning. Clean artwork without any lettering or speech bubbles.</p></details>
+</article>
+<article class="panel" id="p9">
+  <header><span class="num">#9</span><span class="shot">클로즈업</span>
+  <span class="cast">박 병장</span></header>
+  
+  <div class="frame" style="--r:54%">
+    <div class="inner">
+      <p class="action">The sergeant kneels down to the girl&#x27;s eye level and offers a piece of hardtack</p>
+      <p class="emotion">gentle, sad</p>
+      <p class="meta">📍 ruined village &nbsp; 🕒 morning</p>
+    </div>
+  </div>
+  <div class="dialogue"><div class="line"><span class="who">박 병장</span><span class="bubble">……</span></div></div>
+  <details><summary>그림 프롬프트 </summary><p>Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated colors, film grain, dramatic natural lighting, war photography atmosphere. A close-up shot. Character 1 (reference image 1): 26-year-old Korean man, broad shoulders, short stubble, scar on left eyebrow, worn olive field uniform, rifle sling over shoulder. The sergeant kneels down to the girl&#x27;s eye level and offers a piece of hardtack. Expression and mood: gentle, sad. Setting: ruined village, collapsed clay-brick houses, burnt roof beams, a broken well in the square; morning. Clean artwork without any lettering or speech bubbles.</p></details>
+</article>
+</main></body></html>
