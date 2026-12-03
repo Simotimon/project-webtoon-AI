@@ -47,14 +47,12 @@ STYLE_PRESETS = {
     "sdxl_real": "cinematic film still, photorealistic, highly detailed, natural lighting, film grain",
     # trial styles (v0.10.0): quality tags go first for these
     "sdxl_illustrious": "masterpiece, best quality, amazing quality, very aesthetic, absurdres, newest, anime coloring",
-    "sdxl_noobai": "masterpiece, best quality, newest, absurdres, highres, safe, anime coloring",
     "anima": "masterpiece, best quality, score_7, safe, newest, anime coloring",
 }
 STYLE_LABELS = {
     "sdxl_anime": "애니/웹툰 (Animagine XL 4.0)",
     "sdxl_real": "실사 (RealVisXL 5.0)",
     "sdxl_illustrious": "Illustrious XL 2.0 (시험)",
-    "sdxl_noobai": "NoobAI XL 1.1 (시험, 비상업 - 판매 불가)",
     "anima": "Anima (시험, 라이선스 확인)",
 }
 # Styles of the removed FLUX.2 [klein] engine (v0.8.3 and earlier) -> the
@@ -64,12 +62,14 @@ LEGACY_STYLES = {
     "painterly": "sdxl_real", "webtoon": "sdxl_anime", "manhwa": "sdxl_anime",
     "real": "sdxl_real", "anime": "sdxl_anime",
     "flux3": "sdxl_anime",                    # FLUX 3 Klein trial style (v0.9.0), removed in v0.9.1
+    "sdxl_noobai": "sdxl_anime",              # NoobAI trial style (v0.10.0), removed in v0.10.1
 }
 _LEGACY_TEXT = {      # how episodes saved those styles
     "Cinematic semi-realistic illustration": "sdxl_real", "Korean webtoon style": "sdxl_anime",
     "Modern Korean action manhwa art": "sdxl_anime", "Black and white ink comic art": "sdxl_real",
     "Western graphic novel art": "sdxl_real", "Digital painting with visible brush strokes": "sdxl_real",
     "Photorealistic cinematic film still": "sdxl_real",
+    "masterpiece, best quality, newest, absurdres, highres, safe": "sdxl_anime",   # v0.10.0 NoobAI
 }
 DEFAULT_STYLE_KEY = "sdxl_anime"          # comic / webtoon art; sdxl_real is the photoreal option
 DEFAULT_STYLE = STYLE_PRESETS[DEFAULT_STYLE_KEY]

@@ -122,8 +122,8 @@ class StyleViolenceTests(unittest.TestCase):
         self.assertIn("manhwa style", story.DEFAULT_STYLE)
         self.assertEqual(story.resolve_style("flux3"), story.STYLE_PRESETS["sdxl_anime"])   # removed trial style
         self.assertEqual(set(story.STYLE_PRESETS),
-                         {"sdxl_real", "sdxl_anime", "sdxl_illustrious", "sdxl_noobai", "anima"})
-        self.assertIn("비상업", story.STYLE_LABELS["sdxl_noobai"])
+                         {"sdxl_real", "sdxl_anime", "sdxl_illustrious", "anima"})
+        self.assertEqual(story.resolve_style("sdxl_noobai"), story.STYLE_PRESETS["sdxl_anime"])   # removed
 
     def test_old_klein_styles_map_to_sdxl(self):
         # names and saved texts of the removed FLUX.2 [klein] styles

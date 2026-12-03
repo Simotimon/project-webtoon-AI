@@ -357,11 +357,8 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(panels[1]["refs"], ["junho", "sgt"])                          # faces still used
         self.assertIn("very displeasing", panels[1]["negative"])
 
-        data["style"] = story.resolve_style("sdxl_noobai")
-        chars, panels = render.plan(data, self.ep, self.root)
-        self.assertIn("furry", panels[1]["negative"])
-        self.assertTrue(render.model_info("sdxl_noobai")["noncommercial"])
-        self.assertEqual((panels[0]["width"], panels[0]["height"]), render.SDXL_SIZE["establishing"])
+        self.assertNotIn("sdxl_noobai", render.ALL_MODELS)                            # removed in v0.10.1
+        self.assertIn("Laxhar/noobai-XL-1.1", render.OLD_REPOS)                        # installer deletes it
 
         data["style"] = story.resolve_style("anima")
         chars, panels = render.plan(data, self.ep, self.root)
@@ -375,7 +372,7 @@ class RenderTests(unittest.TestCase):
 
         multi = render.MultiRenderer()
         self.assertIsInstance(multi.for_model("anima"), render.AnimaRenderer)
-        self.assertIsInstance(multi.for_model("sdxl_noobai"), render.SDXLRenderer)
+        self.assertIsInstance(multi.for_model("sdxl_illustrious"), render.SDXLRenderer)
         fake = FakeRenderer()
         render.run(self.panels, fake, self.root, style="anima", log=lambda *a: None)
         self.assertTrue(all(c["refs"] == 0 for c in fake.calls))

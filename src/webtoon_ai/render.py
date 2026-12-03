@@ -59,11 +59,6 @@ SDXL_MODELS = {
                          # very wide frames are its weak spot: keep them to 1216x832
                          "sizes": {"establishing": (1216, 832), "extreme close-up": (1216, 832)},
                          "license": "CreativeML Open RAIL-M (commercial OK)"},
-    "sdxl_noobai": {"repo": "Laxhar/noobai-XL-1.1", "scheduler": "euler_a", "steps": 28, "cfg": 5.5,
-                    "tags": True, "quality_first": True, "ip_scale": 0.5, "noncommercial": True,
-                    "negative": "nsfw, worst quality, old, early, low quality, lowres, signature, username, logo, "
-                                "bad hands, mutated hands, mammal, anthro, furry, ambiguous form, feral, semi-anthro",
-                    "license": "Fair AI Public License 1.0-SD + NoobAI terms: NON-COMMERCIAL (do not sell its images)"},
 }
 # Anima (CircleStone Labs + Comfy Org): 2B, its own diffusers pipeline. No face
 # adapter exists for it, so characters are kept by their written look only.
@@ -825,7 +820,8 @@ p {{ color:#9a968e; }}
 # ------------------------------------------------------------------ models on disk
 
 OLD_REPOS = ("black-forest-labs/FLUX.2-klein-4B", "black-forest-labs/FLUX.2-klein-9B",   # removed engines
-             "black-forest-labs/flux-3-image-klein", "black-forest-labs/flux-3-image-klein-pup")
+             "black-forest-labs/flux-3-image-klein", "black-forest-labs/flux-3-image-klein-pup",
+             "Laxhar/noobai-XL-1.1")
 
 
 def remove_old_models(log: Callable[[str], None] = print) -> float:

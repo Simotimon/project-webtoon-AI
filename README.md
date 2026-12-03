@@ -59,7 +59,6 @@ outputs/episode_01.png
 | Images: 실사 | **RealVisXL V5.0** (`SG161222/RealVisXL_V5.0`, SDXL, fp16) | Photoreal SDXL checkpoint, ~10 GB VRAM, 28 steps; **CreativeML Open RAIL++-M** (images may be sold) |
 | Images: 애니/웹툰 (default) | **Animagine XL 4.0** (`cagliostrolab/animagine-xl-4.0`, SDXL, fp16) | Anime / manhwa line art, prompted with Danbooru tags; **CreativeML Open RAIL++-M** |
 | Images: trial | **Illustrious XL 2.0** (`OnomaAIResearch/Illustrious-XL-v2.0`, SDXL, one-file checkpoint) | Big anime/illustration ecosystem; **CreativeML Open RAIL-M** on its model card (commercial OK) |
-| Images: trial | **NoobAI XL 1.1** (`Laxhar/noobai-XL-1.1`, SDXL) | Strong anime quality, but **non-commercial**: its images may not be sold. For comparison only |
 | Images: trial | **Anima Base 1.0** (`circlestone-labs/Anima-Base-v1.0-Diffusers`, 2B, diffusers modular pipeline) | Newest anime model (2026). **CircleStone Non-Commercial v1.2**: generated images may be used commercially, but using the model itself for revenue-generating work needs their commercial license. No face adapter: characters are kept by their written look only. Needs `torchvision` (the installer adds it) |
 | Faces | **IP-Adapter Plus Face** (`h94/IP-Adapter`, SDXL ViT-H) | Each character's portrait is used as their face in every panel; **Apache 2.0** |
 | Lettering | none (Pillow) | Diffusion models are unreliable at Korean text, so bubbles and text are drawn in code |
@@ -68,7 +67,7 @@ Optional: train a per-character **LoRA** (e.g. with ai-toolkit) once a main char
 
 > GPUs: Gemma 3 and the image model can each have their own card (pick the drawing GPU in the app), so both stay loaded. On one 16 GB GPU the LLM is unloaded before drawing. See *Two-GPU setup*.
 >
-> FLUX.2 [klein] 4B was the image model up to v0.8.3 and was removed in v0.8.4 (the look was not good enough). FLUX 3 Image Klein was tried in v0.9.0 and removed in v0.9.1 (photoreal-oriented; the project wants comic art). The installer deletes both models' weights if present. Old style names (`realistic`, `webtoon`, …) still work and map to `sdxl_real` / `sdxl_anime`.
+> FLUX.2 [klein] 4B was the image model up to v0.8.3 and was removed in v0.8.4 (the look was not good enough). FLUX 3 Image Klein was tried in v0.9.0 and removed in v0.9.1 (photoreal-oriented; the project wants comic art). NoobAI XL 1.1 was tried in v0.10.0 and removed in v0.10.1 (non-commercial license). The installer deletes both models' weights if present. Old style names (`realistic`, `webtoon`, …) still work and map to `sdxl_real` / `sdxl_anime`.
 >
 > License: both SDXL checkpoints are CreativeML Open RAIL++-M and IP-Adapter is Apache 2.0 — commercial use of the images is allowed. Gemma 3 allows commercial use under the Gemma Terms of Use.
 
@@ -216,7 +215,6 @@ webtoon-render outputs/ep01/panels.json --characters-only
 | `sdxl_anime` (default) | 애니/웹툰 | Animagine XL 4.0 | Danbooru tags: `1boy, male focus, mature male, cowboy shot, …` first, quality tags last; a gender guard in the negatives |
 | `sdxl_real` | 실사 | RealVisXL V5.0 | short descriptive phrases; negatives keep it from looking like a cartoon or CGI |
 | `sdxl_illustrious` | Illustrious XL 2.0 (시험) | Illustrious XL v2.0 | Danbooru tags with quality tags **first**; very wide frames capped at 1216×832 (its weak spot); faces via IP-Adapter |
-| `sdxl_noobai` | NoobAI XL 1.1 (시험, 비상업) | NoobAI XL 1.1 | NoobAI's own prefix/negatives (`masterpiece, best quality, newest, absurdres, highres, safe`); faces via IP-Adapter; **don't sell these images** |
 | `anima` | Anima (시험) | Anima Base 1.0 | quality tags + Danbooru tags + full sentences (no 75-token limit), CFG 4.5, 30 steps; no face references |
 
 Your own style text (`--style "oil painting, thick brush strokes"`) is drawn with Animagine. Prompts are compacted to SDXL's 75-token limit (names removed, lowest-priority details dropped first) and the negative prompt blocks text and speech bubbles.

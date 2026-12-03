@@ -2,6 +2,12 @@
 
 All changes are logged here, newest first.
 
+## v0.10.1 — 2026-12-03
+### Removed
+- **NoobAI XL 1.1** trial style (its license forbids selling the images). Trial styles left: Illustrious XL 2.0 and Anima
+  - an episode saved with it opens as 애니/웹툰; installer step 8 deletes its weights if they were downloaded
+- 그림체 비교: 4 styles (about 12 min on the 5060 Ti)
+
 ## v0.10.0 — 2026-12-03
 ### Added
 - Three **trial styles** to compare against 애니/웹툰 (Animagine), all comic / anime art:
