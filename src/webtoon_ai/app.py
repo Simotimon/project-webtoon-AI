@@ -253,7 +253,7 @@ def main() -> int:
     style_row.grid(row=r, column=1, columnspan=2, sticky="w", padx=6, pady=(6, 0))
     compare_btn = ttk.Button(style_row, text="그림체 비교")
     compare_btn.pack(side="left")
-    ttk.Label(style_row, text="  같은 컷 3개를 모든 그림체(4개)로 비교 (5060 Ti 약 12분, 처음엔 모델 다운로드)",
+    ttk.Label(style_row, text="  같은 컷 3개를 모든 그림체(3개)로 새로 그려서 비교 (5060 Ti 약 10분, 처음엔 모델 다운로드)",
               foreground="#777").pack(side="left")
     r += 1
 

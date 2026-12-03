@@ -2,6 +2,18 @@
 
 All changes are logged here, newest first.
 
+## v0.10.3 — 2026-12-03
+### Removed
+- **실사 (RealVisXL 5.0, `sdxl_real`)**. Styles left: 애니/웹툰 (default), Illustrious XL 2.0 (trial), Anima (trial). Episodes and old style names that meant photoreal open as 애니/웹툰; `--download` (installer step 8) deletes its weights
+### Fixed
+- **Illustrious panels came out burnt** (oversaturated, purple/green fringes on edges) while its portraits were clean: the IP-Adapter face model, trained on photos, was applied at every step. On the anime checkpoints it now shapes the face only in the first half of the steps (`ip_end` 0.5) and is weaker (Animagine 0.45, Illustrious 0.4); the checkpoint finishes alone. Checked against the real SDXL + IP-Adapter pipeline: the face strength switches off after step 3 of 6
+- **그림체 비교 showed old pictures**: existing comparison images were skipped, so 애니/웹툰 still showed the pictures drawn before v0.8.3 (1024x640, flat backgrounds). A comparison is now always drawn fresh
+- 그림체 비교 stopped at the first style that failed; now it logs the error and goes on with the others
+- Anima: if `ModularPipeline.from_pretrained` fails, the pipeline is built from diffusers' own Anima blocks with the repo's components
+### Added
+- **`outputs/render.log`**: everything the drawing step prints, with full error tracebacks (kept under ~1 MB). Anima produced nothing in the last comparison and the error was only in the app window - next time it can be read from this file
+- 66 tests
+
 ## v0.10.2 — 2026-12-03
 ### Fixed
 - Installer step 8 stopped with `404 ... Illustrious-XL-v2.0 ... model_index.json` and **skipped the IP-Adapter face model**: it tried to pre-download the trial Illustrious style the diffusers-folder way, but that repo is a single checkpoint file. Trial styles now download the first time they draw, and one model failing no longer stops the others (the face model is always fetched)

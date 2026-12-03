@@ -14,7 +14,7 @@ from PIL import Image  # noqa: E402
 from webtoon_ai import app, render, story, storyboard  # noqa: E402
 
 DATA = {
-    "style": story.STYLE_PRESETS["sdxl_real"],
+    "style": story.STYLE_PRESETS["sdxl_illustrious"],
     "violence": "implied",
     "characters": [
         {"id": "junho", "name": "준호", "appearance": "19-year-old soldier"},
@@ -79,10 +79,10 @@ class RenderTests(unittest.TestCase):
         stats = render.run(self.panels, fake, self.root, log=lambda *a: None)
         self.assertEqual(stats["characters"], 2)
         self.assertEqual(stats["panels"], 3)
-        self.assertTrue((self.root / "characters" / "refs" / "sdxl_real" / "junho.png").exists())
-        self.assertTrue((self.ep / "images" / "sdxl_real" / "0002.png").exists())
+        self.assertTrue((self.root / "characters" / "refs" / "sdxl_illustrious" / "junho.png").exists())
+        self.assertTrue((self.ep / "images" / "sdxl_illustrious" / "0002.png").exists())
         self.assertEqual([c["refs"] for c in fake.calls[2:]], [0, 2, 1])
-        seeds = json.loads((self.ep / "images" / "sdxl_real" / "seeds.json").read_text())
+        seeds = json.loads((self.ep / "images" / "sdxl_illustrious" / "seeds.json").read_text())
         self.assertEqual(set(seeds), {"1", "2", "3"})
 
         fake2 = FakeRenderer()                                         # nothing left to draw
@@ -93,7 +93,7 @@ class RenderTests(unittest.TestCase):
         render.run(self.panels, fake3, self.root, selection={2}, redo=True, log=lambda *a: None)
         self.assertEqual(len(fake3.calls), 1)
         self.assertNotEqual(fake3.calls[0]["seed"], seeds["2"])
-        self.assertEqual(json.loads((self.ep / "images" / "sdxl_real" / "seeds.json").read_text())["2"],
+        self.assertEqual(json.loads((self.ep / "images" / "sdxl_illustrious" / "seeds.json").read_text())["2"],
                          fake3.calls[0]["seed"])
 
     def test_characters_only(self):
@@ -105,8 +105,8 @@ class RenderTests(unittest.TestCase):
         render.run(self.panels, FakeRenderer(), self.root, log=lambda *a: None)
         data = json.loads(self.panels.read_text(encoding="utf-8"))
         h = storyboard.render_html(data, "t", self.ep, self.root)
-        self.assertIn('src="images/sdxl_real/0001.png', h)
-        self.assertIn("../../characters/refs/sdxl_real/junho.png", h)
+        self.assertIn('src="images/sdxl_illustrious/0001.png', h)
+        self.assertIn("../../characters/refs/sdxl_illustrious/junho.png", h)
         self.assertNotIn('class="frame"', h)                            # every panel has art now
 
     def test_prepare_ref(self):
@@ -149,9 +149,9 @@ class RenderTests(unittest.TestCase):
         self.assertTrue((self.ep / "images" / "sdxl_anime" / "0001.png").exists())
         self.assertEqual(len(fake.calls), 2 + 3)                         # new portraits + all panels
         fake2 = FakeRenderer()                                           # another style: all new
-        render.run(self.panels, fake2, self.root, style="sdxl_real", log=lambda *a: None)
+        render.run(self.panels, fake2, self.root, style="sdxl_illustrious", log=lambda *a: None)
         self.assertEqual(len(fake2.calls), 2 + 3)
-        self.assertTrue(all(c["prompt"].startswith("cinematic film still") or c["prompt"] == "MINE"
+        self.assertTrue(all(c["prompt"].startswith("masterpiece, best quality, amazing quality") or c["prompt"] == "MINE"
                             for c in fake2.calls))
         self.assertEqual(json.loads(self.panels.read_text(encoding="utf-8"))["style"], "webtoon")
 
@@ -161,14 +161,19 @@ class RenderTests(unittest.TestCase):
         html = page.read_text(encoding="utf-8")
         self.assertIn("images/_styletest/sdxl_anime/0002.png", html)
         self.assertIn("애니/웹툰", html)
-        self.assertIn("실사", html)
-        self.assertTrue((self.ep / "images" / "_styletest" / "sdxl_real" / "0003.png").exists())
+        self.assertIn("Anima", html)
+        self.assertNotIn("실사", html)                                    # photoreal style removed
+        self.assertTrue((self.ep / "images" / "_styletest" / "anima" / "0003.png").exists())
         prompts = [c["prompt"] for c in fake.calls]
         self.assertTrue(any(p.startswith("1boy") and p.endswith("cel shading") for p in prompts))
-        self.assertTrue(any(p.startswith("cinematic film still") for p in prompts))
+        self.assertTrue(any(p.startswith("masterpiece, best quality, score_7") for p in prompts))
         seeds = {c["seed"] for c in fake.calls if "upper body" not in c["prompt"]}
         self.assertEqual(len(seeds), 2)                                  # same seed per panel across styles
-        self.assertFalse((self.ep / "images" / "sdxl_real").exists())   # episode images untouched
+        # a comparison is drawn fresh every time (old pictures are not reused)
+        fake2 = FakeRenderer()
+        render.style_test(self.panels, fake2, self.root, [2, 3], styles=["sdxl_anime"], log=lambda *a: None)
+        self.assertEqual(len([c for c in fake2.calls if "upper body" not in c["prompt"]]), 2)
+        self.assertFalse((self.ep / "images" / "sdxl_illustrious").exists())   # episode images untouched
 
     def test_pick_and_set_style(self):
         self.assertEqual(render.pick_test_panels(DATA), [2, 1, 3])
@@ -211,11 +216,11 @@ class RenderTests(unittest.TestCase):
     def test_sdxl_plan_and_model_switch(self):
         data = json.loads(self.panels.read_text(encoding="utf-8"))
         chars, panels = render.plan(data, self.ep, self.root)
-        self.assertTrue(all(j["model"] == "sdxl_real" for j in chars + panels))
+        self.assertTrue(all(j["model"] == "sdxl_illustrious" for j in chars + panels))
         self.assertNotIn("준호", chars[0]["prompt"])                       # no names in portraits
         self.assertIsInstance(panels[1]["prompt"], list)                    # parts, fitted at draw time
         self.assertEqual(panels[2]["prompt"], "MINE")                       # manual prompt still wins
-        self.assertTrue(str(chars[0]["out"]).endswith("refs/sdxl_real/junho.png"))
+        self.assertTrue(str(chars[0]["out"]).endswith("refs/sdxl_illustrious/junho.png"))
         data["style"] = "oil painting, thick brush strokes"                 # your own style tags
         chars, panels = render.plan(data, self.ep, self.root)
         self.assertTrue(all(j["model"] == "sdxl_anime" for j in chars + panels))   # drawn with the default
@@ -243,10 +248,10 @@ class RenderTests(unittest.TestCase):
             a = multi.for_model("sdxl_anime")
             self.assertIs(multi.for_model("sdxl_anime"), a)                  # kept loaded
             self.assertEqual(a.cfg["steps"], 20)
-            multi.for_model("sdxl_real")
+            multi.for_model("sdxl_illustrious")
         finally:
             render.SDXLRenderer = orig
-        self.assertEqual(made, ["sdxl_anime", "close", "sdxl_real"])
+        self.assertEqual(made, ["sdxl_anime", "close", "sdxl_illustrious"])
         self.assertFalse(hasattr(render, "Renderer"))                        # FLUX.2 [klein] is gone
 
     def test_anime_tags_gender_and_sizes(self):
@@ -339,7 +344,9 @@ class RenderTests(unittest.TestCase):
         self.assertFalse(old.parents[1].exists())                          # klein deleted
         self.assertTrue(keep.exists())                                      # everything else kept
         self.assertIn("klein", out.getvalue())
-        self.assertEqual(got[:2], ["cagliostrolab/animagine-xl-4.0", "SG161222/RealVisXL_V5.0"])
+        self.assertEqual(got[0], "cagliostrolab/animagine-xl-4.0")
+        self.assertNotIn("SG161222/RealVisXL_V5.0", got)                # photoreal style removed
+        self.assertIn("SG161222/RealVisXL_V5.0", render.OLD_REPOS)      # its weights get deleted
         self.assertFalse(any("Illustrious" in g for g in got))          # trial styles: on first use
         self.assertIn("h94/IP-Adapter/models/image_encoder/model.safetensors", got)
 
@@ -385,6 +392,40 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(render.pick_checkpoint(files), "Illustrious-XL-v2.0.safetensors")
         self.assertIsNone(render.pick_checkpoint([("README.md", 1)]))
 
+    def test_face_guidance_stops_partway_on_anime_models(self):
+        class Pipe:
+            def __init__(self):
+                self.scales = []
+
+            def set_ip_adapter_scale(self, s):
+                self.scales.append(s)
+        pipe = Pipe()
+        cfg = render.SDXL_MODELS["sdxl_anime"]
+        self.assertLess(cfg["ip_end"], 1)
+        cb = render.ip_stop_callback(pipe, cfg, [[0.0, 0.0]])
+        stop = int(cfg["steps"] * cfg["ip_end"])
+        for step in range(cfg["steps"]):
+            self.assertEqual(cb(None, step, 0, {"latents": 1}), {"latents": 1})
+        self.assertEqual(pipe.scales, [[[0.0, 0.0]]])                       # switched off exactly once
+        self.assertIsNone(render.ip_stop_callback(pipe, cfg, None))          # no faces: nothing to stop
+        self.assertIsNone(render.ip_stop_callback(pipe, {"steps": 28}, 0.0))  # model without ip_end
+        self.assertGreater(stop, 1)
+
+    def test_render_log_file(self):
+        import io
+        out, err = sys.stdout, sys.stderr
+        sys.stdout = io.StringIO()
+        try:
+            f = render.open_log(self.root, ["panels.json", "--style-test"])
+            print("hello log")
+            sys.stdout.flush()
+        finally:
+            f.close()
+            sys.stdout, sys.stderr = out, err
+        text = (self.root / "outputs" / render.LOG_NAME).read_text(encoding="utf-8")
+        self.assertIn("webtoon-render panels.json --style-test", text)
+        self.assertIn("hello log", text)
+
     def test_render_command(self):
         cmd = app.build_render_command("ep01")
         self.assertEqual(cmd[1:4], ["-u", "-m", "webtoon_ai.render"])
@@ -395,13 +436,13 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(cmd[-5:], ["--style", "noir", "--violence", "direct", "--set-style"])
         self.assertEqual(app.build_style_test_command("ep01")[-1], "--style-test")
         self.assertEqual(len(app.STYLES), len(story.STYLE_PRESETS))
-        self.assertEqual(app.label_for(app.STYLES, "sdxl_real"), "실사 (RealVisXL 5.0) (sdxl_real)")
+        self.assertEqual(app.label_for(app.STYLES, "sdxl_anime"), "애니/웹툰 (Animagine XL 4.0) (sdxl_anime)")
 
     def test_episode_settings_and_violence_prompts(self):
         orig = app.OUTPUTS
         app.OUTPUTS = self.root / "outputs"
         try:
-            self.assertEqual(app.episode_settings("ep01"), ("sdxl_real", "implied"))
+            self.assertEqual(app.episode_settings("ep01"), ("sdxl_illustrious", "implied"))
             self.assertEqual(app.episode_settings("nope"), (None, None))
         finally:
             app.OUTPUTS = orig

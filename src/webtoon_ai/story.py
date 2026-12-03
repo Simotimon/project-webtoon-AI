@@ -1,7 +1,7 @@
 """[1] Novel text -> panel list (JSON).
 
 Default setup: anti-war webtoon in comic / webtoon art (--style sdxl_anime,
---violence implied). Use --style sdxl_real for photorealistic pictures.
+--violence implied).
 
 Feed in raw novel text. A local LLM running on your own PC (Ollama by
 default, or LM Studio / llama.cpp via an OpenAI-compatible endpoint) adapts it
@@ -44,34 +44,34 @@ DEFAULT_CTX = 8192          # Ollama context window (its own default is too smal
 STYLE_PRESETS = {
     # each style is one SDXL checkpoint; the text is its short style tags
     "sdxl_anime": "masterpiece, high score, great score, absurdres, manhwa style, clean lineart, cel shading",
-    "sdxl_real": "cinematic film still, photorealistic, highly detailed, natural lighting, film grain",
     # trial styles (v0.10.0): quality tags go first for these
     "sdxl_illustrious": "masterpiece, best quality, amazing quality, very aesthetic, absurdres, newest, anime coloring",
     "anima": "masterpiece, best quality, score_7, safe, newest, anime coloring",
 }
 STYLE_LABELS = {
     "sdxl_anime": "애니/웹툰 (Animagine XL 4.0)",
-    "sdxl_real": "실사 (RealVisXL 5.0)",
     "sdxl_illustrious": "Illustrious XL 2.0 (시험)",
     "anima": "Anima (시험, 라이선스 확인)",
 }
 # Styles of the removed FLUX.2 [klein] engine (v0.8.3 and earlier) -> the
 # closest SDXL style, so old episodes and commands keep working.
 LEGACY_STYLES = {
-    "realistic": "sdxl_real", "photo": "sdxl_real", "noir": "sdxl_real", "graphic_novel": "sdxl_real",
-    "painterly": "sdxl_real", "webtoon": "sdxl_anime", "manhwa": "sdxl_anime",
-    "real": "sdxl_real", "anime": "sdxl_anime",
+    # every old style now opens as 애니/웹툰 (photoreal sdxl_real was removed in v0.10.3)
+    "realistic": "sdxl_anime", "photo": "sdxl_anime", "noir": "sdxl_anime", "graphic_novel": "sdxl_anime",
+    "painterly": "sdxl_anime", "webtoon": "sdxl_anime", "manhwa": "sdxl_anime",
+    "real": "sdxl_anime", "anime": "sdxl_anime", "sdxl_real": "sdxl_anime",
     "flux3": "sdxl_anime",                    # FLUX 3 Klein trial style (v0.9.0), removed in v0.9.1
     "sdxl_noobai": "sdxl_anime",              # NoobAI trial style (v0.10.0), removed in v0.10.1
 }
 _LEGACY_TEXT = {      # how episodes saved those styles
-    "Cinematic semi-realistic illustration": "sdxl_real", "Korean webtoon style": "sdxl_anime",
-    "Modern Korean action manhwa art": "sdxl_anime", "Black and white ink comic art": "sdxl_real",
-    "Western graphic novel art": "sdxl_real", "Digital painting with visible brush strokes": "sdxl_real",
-    "Photorealistic cinematic film still": "sdxl_real",
+    "Cinematic semi-realistic illustration": "sdxl_anime", "Korean webtoon style": "sdxl_anime",
+    "Modern Korean action manhwa art": "sdxl_anime", "Black and white ink comic art": "sdxl_anime",
+    "Western graphic novel art": "sdxl_anime", "Digital painting with visible brush strokes": "sdxl_anime",
+    "Photorealistic cinematic film still": "sdxl_anime",
     "masterpiece, best quality, newest, absurdres, highres, safe": "sdxl_anime",   # v0.10.0 NoobAI
+    "cinematic film still, photorealistic": "sdxl_anime",    # v0.8.4-v0.10.2 sdxl_real
 }
-DEFAULT_STYLE_KEY = "sdxl_anime"          # comic / webtoon art; sdxl_real is the photoreal option
+DEFAULT_STYLE_KEY = "sdxl_anime"          # comic / webtoon art
 DEFAULT_STYLE = STYLE_PRESETS[DEFAULT_STYLE_KEY]
 # Two-GPU setup (Gemma and the image model on different cards): set this
 # environment variable to 1 once, and the LLM stays loaded after a run.
@@ -503,7 +503,7 @@ def _legacy_key(style: str) -> str | None:
 
 
 def resolve_style(style: str) -> str:
-    """A preset name (sdxl_real / sdxl_anime, or an old name like realistic)
+    """A preset name (sdxl_anime, sdxl_illustrious, anima, or an old name like realistic)
     or your own style tags."""
     s = (style or "").strip()
     if s.lower() in STYLE_PRESETS:

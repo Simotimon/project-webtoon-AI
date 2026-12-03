@@ -4,8 +4,9 @@ Runs on the image GPU and never sends anything off the PC. Model weights
 download once from Hugging Face.
 
   Styles = SDXL checkpoints (images may be sold, CreativeML Open RAIL++-M):
-      sdxl_anime  Animagine XL 4.0    anime / webtoon (default)
-      sdxl_real   RealVisXL V5.0      photorealistic
+      sdxl_anime        Animagine XL 4.0     anime / webtoon (default)
+      sdxl_illustrious  Illustrious XL 2.0   trial
+      anima             Anima Base 1.0       trial, own engine (no face references)
   Faces: IP-Adapter Plus Face (Apache 2.0) - each character's portrait is
   used as their face, one face per left-to-right strip of the panel.
 
@@ -41,19 +42,15 @@ from .story import (DEFAULT_STYLE_KEY, MAX_REFS, STYLE_LABELS, STYLE_PRESETS, fi
 SDXL_MODELS = {
     # tags=True: the checkpoint is trained on Danbooru-style tags (subject tags first, quality tags last)
     "sdxl_anime": {"repo": "cagliostrolab/animagine-xl-4.0", "scheduler": "euler_a", "steps": 28, "cfg": 5.0,
-                   "tags": True, "ip_scale": 0.5,
+                   "tags": True, "ip_scale": 0.45, "ip_end": 0.5,
                    "negative": "worst quality, low quality, low score, bad score, average score, username, "
                                "error, extra digits, fewer digits",
                    "license": "CreativeML Open RAIL++-M (commercial OK)"},
-    "sdxl_real": {"repo": "SG161222/RealVisXL_V5.0", "scheduler": "dpmpp_2m_karras", "steps": 28, "cfg": 5.0,
-                  "tags": False, "ip_scale": 0.6,
-                  "negative": "cartoon, anime, illustration, painting, cgi, plastic skin",
-                  "license": "CreativeML Open RAIL++-M (commercial OK)"},
     # trial styles (v0.10.0). quality_first: these were trained with quality tags at the front.
     # single_file: the repo ships one .safetensors checkpoint, not diffusers folders.
     "sdxl_illustrious": {"repo": "OnomaAIResearch/Illustrious-XL-v2.0", "single_file": True, "trial": True,
                          "scheduler": "euler_a", "steps": 28, "cfg": 5.5, "tags": True, "quality_first": True,
-                         "ip_scale": 0.5,
+                         "ip_scale": 0.4, "ip_end": 0.5,
                          "negative": "worst quality, low quality, lowres, bad quality, displeasing, very displeasing, "
                                      "username, watermark",
                          # very wide frames are its weak spot: keep them to 1216x832
@@ -442,6 +439,22 @@ def single_file_checkpoint(repo: str) -> str:
     return hf_hub_download(repo, name)
 
 
+def ip_stop_callback(pipe, cfg: dict, off):
+    """The face model was trained on photos: left on for every step it fries the
+    colors of anime checkpoints. With cfg['ip_end'] (0-1) it shapes the face in
+    the first part of the steps and the checkpoint finishes alone."""
+    end = cfg.get("ip_end")
+    if off is None or not end or end >= 1:
+        return None
+    stop_at = max(1, int(cfg["steps"] * end))
+
+    def cb(p, step, timestep, kwargs):
+        if step + 1 == stop_at:
+            pipe.set_ip_adapter_scale(off)
+        return kwargs
+    return cb
+
+
 class SDXLRenderer:
     """SDXL checkpoint + IP-Adapter Plus Face (one face per character,
     each placed in its own vertical strip of the picture)."""
@@ -502,20 +515,27 @@ class SDXLRenderer:
                   width=width, height=height,
                   num_inference_steps=self.cfg["steps"], guidance_scale=self.cfg["cfg"], generator=gen)
         faces = [face_crop(r) for r in refs]
+        scale = self.cfg.get("ip_scale", 0.6)
         if not faces:                                   # adapter loaded: feed it nothing that matters
             self.pipe.set_ip_adapter_scale(0.0)
             kw["ip_adapter_image"] = Image.new("RGB", (224, 224), (128, 128, 128))
+            off = None
         elif len(faces) == 1:
-            self.pipe.set_ip_adapter_scale(self.cfg.get("ip_scale", 0.6))
+            self.pipe.set_ip_adapter_scale(scale)
             kw["ip_adapter_image"] = faces[0]
+            off = 0.0
         else:
             from diffusers.image_processor import IPAdapterMaskProcessor
             masks = IPAdapterMaskProcessor().preprocess(side_masks(len(faces), width, height),
                                                         height=height, width=width)
             masks = [masks.reshape(1, masks.shape[0], masks.shape[2], masks.shape[3])]
-            self.pipe.set_ip_adapter_scale([[self.cfg.get("ip_scale", 0.6) - 0.05] * len(faces)])
+            self.pipe.set_ip_adapter_scale([[scale - 0.05] * len(faces)])
             kw["ip_adapter_image"] = [faces]
             kw["cross_attention_kwargs"] = {"ip_adapter_masks": masks}
+            off = [[0.0] * len(faces)]
+        cb = ip_stop_callback(self.pipe, self.cfg, off)
+        if cb:
+            kw["callback_on_step_end"] = cb
         return self.pipe(**kw).images[0]
 
     def close(self):
@@ -550,7 +570,12 @@ class AnimaRenderer:
         repo = self.cfg["repo"]
         self.log(f"loading {repo} on {torch.cuda.get_device_name(0)} (first time downloads ~6 GB) ...")
         t = time.time()
-        pipe = ModularPipeline.from_pretrained(repo)
+        try:
+            pipe = ModularPipeline.from_pretrained(repo)
+        except Exception as e:                          # build the blocks locally, specs from the repo
+            self.log(f"  ModularPipeline.from_pretrained failed ({e}); trying AnimaAutoBlocks")
+            from diffusers.modular_pipelines.anima.modular_blocks_anima import AnimaAutoBlocks
+            pipe = AnimaAutoBlocks().init_pipeline(repo)
         pipe.load_components(dtype=torch.bfloat16)
         if self.offload:
             pipe.enable_model_cpu_offload()
@@ -782,8 +807,15 @@ def style_test(panels_path: Path, renderer, root: Path, ids: list[int] | None = 
         key = style_key(data["style"])
         log(f"[{si}/{len(styles)}] {STYLE_LABELS.get(key, key)}")
         out_dir = ep_dir / "images" / "_styletest" / key
-        char_jobs, panel_jobs = plan(data, ep_dir, root, set(ids), False, dict(seeds), key, out_dir)
-        _draw_jobs(char_jobs, panel_jobs, renderer, root, key, log)
+        for i in ids:                                   # a comparison is always drawn fresh
+            (out_dir / f"{i:04d}.png").unlink(missing_ok=True)
+        try:
+            char_jobs, panel_jobs = plan(data, ep_dir, root, set(ids), False, dict(seeds), key, out_dir)
+            _draw_jobs(char_jobs, panel_jobs, renderer, root, key, log)
+        except Exception as e:
+            import traceback
+            log(f"  skipped {key}: {e}")
+            log(traceback.format_exc())
     page = write_style_page(ep_dir, root, ids, styles)
     log(f"comparison -> {page}")
     return page
@@ -821,7 +853,7 @@ p {{ color:#9a968e; }}
 
 OLD_REPOS = ("black-forest-labs/FLUX.2-klein-4B", "black-forest-labs/FLUX.2-klein-9B",   # removed engines
              "black-forest-labs/flux-3-image-klein", "black-forest-labs/flux-3-image-klein-pup",
-             "Laxhar/noobai-XL-1.1")
+             "Laxhar/noobai-XL-1.1", "SG161222/RealVisXL_V5.0")
 
 
 def remove_old_models(log: Callable[[str], None] = print) -> float:
@@ -881,6 +913,54 @@ def missing_packages() -> list[str]:
     return [pkg for mod, pkg in need.items() if importlib.util.find_spec(mod) is None]
 
 
+LOG_NAME = "render.log"         # outputs/render.log: the last runs' output, errors with tracebacks
+
+
+class _Tee:
+    """Write to the console (the app's log box) and to outputs/render.log."""
+
+    def __init__(self, stream, file):
+        self.stream, self.file = stream, file
+
+    def write(self, s):
+        try:
+            self.stream.write(s)
+        except Exception:
+            pass
+        try:
+            self.file.write(s)
+            self.file.flush()
+        except Exception:
+            pass
+        return len(s)
+
+    def flush(self):
+        for f in (self.stream, self.file):
+            try:
+                f.flush()
+            except Exception:
+                pass
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+
+def open_log(root: Path, argv: list[str]):
+    """Start outputs/render.log (kept under ~1 MB) and mirror stdout/stderr into it."""
+    try:
+        path = root / "outputs" / LOG_NAME
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists() and path.stat().st_size > 1_000_000:
+            path.replace(path.with_suffix(".old.log"))
+        f = open(path, "a", encoding="utf-8")
+        f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')}  webtoon-render {' '.join(argv)}\n")
+        sys.stdout = _Tee(sys.stdout, f)
+        sys.stderr = _Tee(sys.stderr, f)
+        return f
+    except Exception:
+        return None
+
+
 def main(argv=None) -> int:
     missing = missing_packages()
     if missing:
@@ -910,6 +990,17 @@ def main(argv=None) -> int:
     ap.add_argument("--root", default=str(gpu.PROJECT_ROOT))
     if argv is None:
         argv = sys.argv[1:]
+    root_arg = argv[argv.index("--root") + 1] if "--root" in argv[:-1] else str(gpu.PROJECT_ROOT)
+    log_file = open_log(Path(root_arg), argv)
+    try:
+        return _main(ap, argv)
+    finally:
+        if log_file:
+            sys.stdout, sys.stderr = sys.stdout.stream, sys.stderr.stream
+            log_file.close()
+
+
+def _main(ap, argv) -> int:
     if "--download" in argv:                 # installer: models only, no episode needed
         try:
             freed = remove_old_models()
@@ -955,6 +1046,8 @@ def main(argv=None) -> int:
         print("\nstopped - run again to continue")
         return 1
     except Exception as e:
+        import traceback
+        traceback.print_exc()                       # full detail for outputs/render.log
         msg = str(e)
         if "out of memory" in msg.lower():
             msg += "\n-> GPU memory is full. Close other GPU apps (games, other AI tools) and try again."

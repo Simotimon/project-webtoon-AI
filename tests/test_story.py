@@ -122,17 +122,19 @@ class StyleViolenceTests(unittest.TestCase):
         self.assertIn("manhwa style", story.DEFAULT_STYLE)
         self.assertEqual(story.resolve_style("flux3"), story.STYLE_PRESETS["sdxl_anime"])   # removed trial style
         self.assertEqual(set(story.STYLE_PRESETS),
-                         {"sdxl_real", "sdxl_anime", "sdxl_illustrious", "anima"})
+                         {"sdxl_anime", "sdxl_illustrious", "anima"})
+        self.assertEqual(story.resolve_style("sdxl_real"), story.STYLE_PRESETS["sdxl_anime"])     # removed
         self.assertEqual(story.resolve_style("sdxl_noobai"), story.STYLE_PRESETS["sdxl_anime"])   # removed
 
     def test_old_klein_styles_map_to_sdxl(self):
         # names and saved texts of the removed FLUX.2 [klein] styles
-        self.assertEqual(story.resolve_style("realistic"), story.STYLE_PRESETS["sdxl_real"])
+        self.assertEqual(story.resolve_style("realistic"), story.STYLE_PRESETS["sdxl_anime"])
         self.assertEqual(story.resolve_style("webtoon"), story.STYLE_PRESETS["sdxl_anime"])
         old = ("Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated "
                "colors, film grain, dramatic natural lighting, war photography atmosphere")
-        self.assertEqual(story.style_key(old), "sdxl_real")
-        self.assertEqual(story.resolve_style(old), story.STYLE_PRESETS["sdxl_real"])
+        self.assertEqual(story.style_key(old), "sdxl_anime")
+        self.assertEqual(story.resolve_style(old), story.STYLE_PRESETS["sdxl_anime"])
+        self.assertEqual(story.style_key("cinematic film still, photorealistic, highly detailed"), "sdxl_anime")
         self.assertEqual(story.style_key("Modern Korean action manhwa art, sharp"), "sdxl_anime")
         self.assertTrue(story.style_key("oil painting").startswith("custom-"))
 
@@ -343,10 +345,10 @@ class CliTests(unittest.TestCase):
         data = json.loads(self.out.read_text(encoding="utf-8"))
         self.assertEqual(data["violence"], "direct")
         self.assertTrue(data["panels"][0]["prompt"].startswith("masterpiece"))
-        story.main([str(self.out), "--rebuild", "--style", "sdxl_real",
+        story.main([str(self.out), "--rebuild", "--style", "sdxl_illustrious",
                     "--characters", str(self.chars), "--locations", str(self.locs)])
         data = json.loads(self.out.read_text(encoding="utf-8"))
-        self.assertTrue(data["panels"][0]["prompt"].startswith("cinematic film still"))
+        self.assertTrue(data["panels"][0]["prompt"].startswith("masterpiece, best quality, amazing quality"))
 
     def test_unload_default_follows_env(self):
         import os
