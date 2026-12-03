@@ -2,6 +2,10 @@
 
 All changes are logged here, newest first.
 
+## v0.10.2 — 2026-12-03
+### Fixed
+- Installer step 8 stopped with `404 ... Illustrious-XL-v2.0 ... model_index.json` and **skipped the IP-Adapter face model**: it tried to pre-download the trial Illustrious style the diffusers-folder way, but that repo is a single checkpoint file. Trial styles now download the first time they draw, and one model failing no longer stops the others (the face model is always fetched)
+
 ## v0.10.1 — 2026-12-03
 ### Removed
 - **NoobAI XL 1.1** trial style (its license forbids selling the images). Trial styles left: Illustrious XL 2.0 and Anima

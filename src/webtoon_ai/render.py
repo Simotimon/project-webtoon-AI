@@ -51,7 +51,7 @@ SDXL_MODELS = {
                   "license": "CreativeML Open RAIL++-M (commercial OK)"},
     # trial styles (v0.10.0). quality_first: these were trained with quality tags at the front.
     # single_file: the repo ships one .safetensors checkpoint, not diffusers folders.
-    "sdxl_illustrious": {"repo": "OnomaAIResearch/Illustrious-XL-v2.0", "single_file": True,
+    "sdxl_illustrious": {"repo": "OnomaAIResearch/Illustrious-XL-v2.0", "single_file": True, "trial": True,
                          "scheduler": "euler_a", "steps": 28, "cfg": 5.5, "tags": True, "quality_first": True,
                          "ip_scale": 0.5,
                          "negative": "worst quality, low quality, lowres, bad quality, displeasing, very displeasing, "
@@ -843,20 +843,31 @@ def remove_old_models(log: Callable[[str], None] = print) -> float:
 
 
 def download_models(log: Callable[[str], None] = print) -> None:
-    """Fetch both SDXL checkpoints (fp16) and the IP-Adapter face model once."""
+    """Fetch the main SDXL checkpoints (fp16) and the IP-Adapter face model once.
+    Trial styles download the first time they draw. One model failing does not
+    stop the others (the face model above all)."""
     from diffusers import DiffusionPipeline
     from huggingface_hub import hf_hub_download
+    failed = []
     for key, m in SDXL_MODELS.items():
+        if m.get("trial") or m.get("single_file"):
+            continue
         log(f"{STYLE_LABELS.get(key, key)}: {m['repo']} ...")
         try:
-            DiffusionPipeline.download(m["repo"], variant="fp16", use_safetensors=True)
-        except (OSError, ValueError):
-            DiffusionPipeline.download(m["repo"], use_safetensors=True)
+            try:
+                DiffusionPipeline.download(m["repo"], variant="fp16", use_safetensors=True)
+            except (OSError, ValueError):
+                DiffusionPipeline.download(m["repo"], use_safetensors=True)
+        except Exception as e:
+            log(f"  failed: {e}")
+            failed.append(key)
     repo, sub, weight, enc = IP_ADAPTER
     log(f"IP-Adapter: {repo} ...")
     hf_hub_download(repo, weight, subfolder=sub)
     for f in ("config.json", "model.safetensors"):
         hf_hub_download(repo, f, subfolder=enc)
+    if failed:
+        raise RuntimeError("not downloaded: " + ", ".join(failed))
     log("models ready")
 
 

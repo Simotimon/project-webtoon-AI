@@ -340,6 +340,7 @@ class RenderTests(unittest.TestCase):
         self.assertTrue(keep.exists())                                      # everything else kept
         self.assertIn("klein", out.getvalue())
         self.assertEqual(got[:2], ["cagliostrolab/animagine-xl-4.0", "SG161222/RealVisXL_V5.0"])
+        self.assertFalse(any("Illustrious" in g for g in got))          # trial styles: on first use
         self.assertIn("h94/IP-Adapter/models/image_encoder/model.safetensors", got)
 
     def test_trial_styles_illustrious_noobai_anima(self):
