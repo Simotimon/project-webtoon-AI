@@ -202,3 +202,10 @@ class OllamaCtlTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RedoCharactersTest(unittest.TestCase):
+    def test_flag(self):
+        from webtoon_ai import app
+        self.assertIn("--redo-characters", app.build_render_command("ep", "", None, None, True))
+        self.assertNotIn("--redo-characters", app.build_render_command("ep"))

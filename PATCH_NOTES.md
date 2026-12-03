@@ -2,6 +2,23 @@
 
 All changes are logged here, newest first.
 
+## v0.8.3 — 2026-12-03
+### Fixed — SDXL anime pictures (Animagine XL 4.0) looked wrong
+A 30s soldier came out as a young, girlish figure in a stiff front pose on a flat background. Causes and fixes:
+- **Prompt written the way Animagine was trained**: Danbooru subject tags first (`1boy, solo, male focus, mature male`, `1girl`, `child`, `no humans, scenery`, from each character's appearance text), quality/style tags **last**
+- **Shot tags it understands**: medium → `cowboy shot`, close-up → `upper body, close-up`, establishing → `very wide shot, scenery`, …; plus `detailed background, dynamic angle` for non close-ups
+- **Animagine's own negatives** (`worst quality, low quality, low score, bad score, average score, …`) and a **gender guard**: an all-male panel adds `1girl, female, feminine, androgynous, young, child` to the negative (and the other way round)
+- **SDXL sizes**: images are drawn at the ~1 MP sizes SDXL was trained on (1152x896 medium, 1216x832 wide, 1344x768 establishing, 832x1216 full body, 1536x640 extreme close-up); portraits 896x1152
+- **Portraits**: same subject tags, three-quarter view instead of a rigid front view, the same negatives
+- IP-Adapter face strength per model (anime 0.5, real 0.6): a little less copying of the portrait's pose
+- RealVisXL: extra negatives `cartoon, anime, illustration, painting, cgi, plastic skin`
+### Added
+- **Portraits are redrawn automatically when their prompt changes** (appearance edited, or better prompt rules like this update). Each style folder keeps `_prompts.json`. Your own pictures in `characters/refs/custom/` are never replaced
+  - SDXL portraits from before this version are redrawn once (they were the girlish ones)
+- `webtoon-render --redo-characters` and an **인물 얼굴 새로** checkbox next to 다시 그릴 컷: draw this style's portraits again (new look) before drawing
+- Log line after portraits change: panels drawn with the old portraits may look different — redraw them with 다시 그릴 컷
+- 3 new tests (61 total)
+
 ## v0.8.2 — 2026-12-03
 ### Added
 - **Character names always in Hangul** (`hangulize_names`): English names become Hangul, the old spelling stays as an alias (so "Do-yoon", "Do Yoon" in the text still match)

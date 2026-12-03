@@ -43,11 +43,23 @@ DEFAULT_MODEL = "klein-4b"
 
 # SDXL engine: one checkpoint per look; IP-Adapter (Apache 2.0) keeps faces.
 SDXL_MODELS = {
+    # tags=True: the checkpoint is trained on Danbooru-style tags (subject tags first, quality tags last)
     "sdxl_anime": {"repo": "cagliostrolab/animagine-xl-4.0", "scheduler": "euler_a", "steps": 28, "cfg": 5.0,
+                   "tags": True, "ip_scale": 0.5,
+                   "negative": "worst quality, low quality, low score, bad score, average score, username, "
+                               "error, extra digits, fewer digits",
                    "license": "CreativeML Open RAIL++-M (commercial OK)"},
     "sdxl_real": {"repo": "SG161222/RealVisXL_V5.0", "scheduler": "dpmpp_2m_karras", "steps": 28, "cfg": 5.0,
+                  "tags": False, "ip_scale": 0.6,
+                  "negative": "cartoon, anime, illustration, painting, cgi, plastic skin",
                   "license": "CreativeML Open RAIL++-M (commercial OK)"},
 }
+# SDXL was trained on these ~1 MP sizes; other sizes look worse
+SDXL_SIZE = {
+    "establishing": (1344, 768), "wide": (1216, 832), "medium": (1152, 896),
+    "full body": (832, 1216), "close-up": (1152, 896), "extreme close-up": (1536, 640),
+}
+SDXL_REF_SIZE = (896, 1152)
 IP_ADAPTER = ("h94/IP-Adapter", "sdxl_models", "ip-adapter-plus-face_sdxl_vit-h.safetensors", "models/image_encoder")
 SDXL_NEGATIVE = ("text, letters, words, speech bubble, caption, watermark, signature, logo, lowres, "
                  "bad anatomy, bad hands, extra fingers, missing fingers, deformed, blurry, jpeg artifacts, "
@@ -82,16 +94,71 @@ def _short(text: str, words: int) -> str:
     return " ".join(w[:words]).rstrip(",.;")
 
 
+def _gender(appearance: str) -> str:
+    a = (appearance or "").lower()
+    if re.search(r"\b(girl|woman|female|lady|she)\b", a):
+        return "f"
+    if re.search(r"\b(boy|child|kid|toddler|teen(?:ager)?)\b", a) or re.search(r"\b(1[0-5]|[1-9])-year-old\b", a):
+        return "c"
+    return "m"
+
+
+def _mature(appearance: str) -> bool:
+    return bool(re.search(r"\b([3-9]0s|late 20s|middle[- ]aged|old|elderly|veteran|grizzled|"
+                          r"(?:3[0-9]|[4-9][0-9])(?:-year-old)?)\b", (appearance or "").lower()))
+
+
+def subject_tags(chars: list[dict]) -> str:
+    """Danbooru-style subject tags: '1boy, male focus, mature male' / '1boy, 1girl'."""
+    g = [_gender(c.get("appearance", "")) for c in chars]
+    boys, girls, kids = g.count("m"), g.count("f"), g.count("c")
+    if not chars:
+        return "no humans, scenery"
+    tags = []
+    if boys:
+        tags.append(f"{boys}boy" + ("s" if boys > 1 else ""))
+    if girls:
+        tags.append(f"{girls}girl" + ("s" if girls > 1 else ""))
+    if kids:
+        tags.append("child")
+    if len(chars) == 1:
+        tags.append("solo")
+    if boys and not girls:
+        tags.append("male focus")
+    if any(_mature(c.get("appearance", "")) and gg == "m" for c, gg in zip(chars, g)):
+        tags.append("mature male")
+    if any(_mature(c.get("appearance", "")) and gg == "f" for c, gg in zip(chars, g)):
+        tags.append("mature female")
+    return ", ".join(tags)
+
+
+def gender_negative(chars: list[dict]) -> str:
+    """Keep an all-male panel from turning girlish (and the other way round)."""
+    g = {_gender(c.get("appearance", "")) for c in chars}
+    if g == {"m"}:
+        return "1girl, female, feminine, androgynous, young, child, loli"
+    if g == {"f"}:
+        return "1boy, male"
+    return ""
+
+
+_SHOT_TAGS = {"establishing": "very wide shot, scenery", "wide": "wide shot", "medium": "cowboy shot",
+              "full body": "full body", "close-up": "upper body, close-up", "extreme close-up": "portrait, close-up"}
+
+
 def sdxl_prompt_parts(panel: dict, by_id: dict, locations: dict, tags: str,
-                      violence: str | None = None) -> list[tuple[str, int]]:
+                      violence: str | None = None, tag_style: bool = False) -> list[tuple[str, int]]:
     """Short prompt pieces for SDXL's 75-token limit, with priorities
-    (higher = keep longer). Names never appear; nothing is said aloud."""
+    (higher = keep longer). Names never appear; nothing is said aloud.
+    tag_style: subject tags first and quality tags last (anime checkpoints)."""
     chars = [by_id[c] for c in panel.get("characters", []) if c in by_id][:MAX_REFS]
     others = [c for cid, c in by_id.items() if cid not in panel.get("characters", [])]
-    parts = [(tags, 100)]
     n = len(chars)
-    parts.append(({0: "no humans", 1: "solo"}.get(n, f"{n} people"), 95))
-    parts.append((f"{panel.get('shot', 'medium')} shot", 90))
+    shot = panel.get("shot", "medium")
+    if tag_style:
+        parts = [(subject_tags(chars), 99), (_SHOT_TAGS.get(shot, "cowboy shot"), 90)]
+    else:
+        parts = [(tags, 100), ({0: "no humans", 1: "solo"}.get(n, f"{n} people"), 95), (f"{shot} shot", 90)]
     action = visual_text(panel.get("action", ""), chars, others)
     for i, c in enumerate(chars, 1):
         action = action.replace(f"Character {i}", _who(c.get("appearance", "")))
@@ -114,12 +181,19 @@ def sdxl_prompt_parts(panel: dict, by_id: dict, locations: dict, tags: str,
         parts.append((_short(panel["time_light"], 6), 50))
     if violence == "direct" and is_violent(panel):
         parts.append(("realistic injuries, blood", 75))
+    if tag_style:
+        if shot not in ("close-up", "extreme close-up"):
+            parts.append(("detailed background, dynamic angle", 65))
+        parts.append((tags, 100))                       # quality tags go last for these models
     return parts
 
 
-def sdxl_negative(violence: str | None) -> str:
-    """implied: keep gore out of the picture entirely."""
-    return SDXL_NEGATIVE + (", blood, gore, open wounds, corpse" if violence != "direct" else "")
+def sdxl_negative(violence: str | None, model: str | None = None, chars: list[dict] | None = None) -> str:
+    """implied: keep gore out of the picture entirely; plus the checkpoint's own
+    negatives and a gender guard."""
+    neg = SDXL_NEGATIVE + (", blood, gore, open wounds, corpse" if violence != "direct" else "")
+    extra = [SDXL_MODELS.get(model, {}).get("negative", ""), gender_negative(chars or [])]
+    return ", ".join([neg] + [e for e in extra if e])
 
 
 def fit_prompt(parts, count_tokens, limit: int = SDXL_TOKENS) -> str:
@@ -225,9 +299,16 @@ def base_seed(episode: str, panel_id: int) -> int:
     return zlib.crc32(f"{episode}:{panel_id}".encode("utf-8")) & 0x7FFFFFFF
 
 
+PROMPT_LOG = "_prompts.json"     # per style folder: portrait id -> hash of the prompt it was drawn with
+
+
+def _phash(text: str) -> str:
+    return f"{zlib.crc32(text.encode('utf-8')) & 0xFFFFFFFF:08x}"
+
+
 def plan(data: dict, ep_dir: Path, root: Path, selection: set[int] | None = None,
          redo: bool = False, seeds: dict | None = None, key: str | None = None,
-         out_dir: Path | None = None) -> tuple[list[dict], list[dict]]:
+         out_dir: Path | None = None, redo_characters: bool = False) -> tuple[list[dict], list[dict]]:
     """What to draw. Returns (character jobs, panel jobs). out_dir overrides
     where panel images go (style tests)."""
     seeds = seeds if seeds is not None else {}
@@ -243,18 +324,43 @@ def plan(data: dict, ep_dir: Path, root: Path, selection: set[int] | None = None
     engine = style_engine(key)
     style = data.get("style", "").rstrip(". ")
 
+    tag_style = engine == "sdxl" and SDXL_MODELS.get(key, {}).get("tags", False)
+
     def char_prompt(cid):
         look = (by_id[cid].get("appearance") or "a person").rstrip(". ")
+        if engine == "sdxl" and tag_style:
+            return (f"{subject_tags([by_id[cid]])}, upper body, looking at viewer, three-quarter view, "
+                    f"simple background, grey background, {look}, {style}")
         if engine == "sdxl":
-            return (f"{style}, solo, upper body portrait, looking at viewer, front view, neutral expression, "
-                    f"plain light grey background, {look}")
+            return (f"{style}, solo, upper body portrait, looking at viewer, three-quarter view, "
+                    f"neutral expression, plain light grey background, {look}")
         return CHAR_SHEET.format(style=style, name=by_id[cid].get("name", cid), look=look)
 
+    drawn = load_json(ref_dir(root, key) / PROMPT_LOG, {})
+
+    def needs_portrait(cid):
+        """No portrait yet, asked to redo, or drawn with a different prompt
+        (appearance edited / prompt rules improved). Your own pictures in
+        refs/custom are never replaced."""
+        own = find_ref(root, cid, key)
+        if own is None:
+            return True
+        if own.parent == custom_ref_dir(root):
+            return False
+        if redo_characters:
+            return True
+        old = drawn.get(cid)
+        if old is None:                  # portraits from before this check: SDXL ones were drawn with weak prompts
+            return engine == "sdxl"
+        return old != _phash(char_prompt(cid))
+
     char_jobs = [{"id": cid, "name": by_id[cid].get("name", cid), "engine": engine,
-                  "prompt": char_prompt(cid),
+                  "prompt": char_prompt(cid), "hash": _phash(char_prompt(cid)),
+                  "size": SDXL_REF_SIZE if engine == "sdxl" else REF_SIZE,
+                  "negative": sdxl_negative("implied", key, [by_id[cid]]) if engine == "sdxl" else None,
                   "out": ref_dir(root, key) / f"{cid}.png",
                   "seed": zlib.crc32(f"ref:{cid}".encode()) & 0x7FFFFFFF}
-                 for cid in used if not find_ref(root, cid, key)]
+                 for cid in used if needs_portrait(cid)]
     panel_jobs = []
     for p in panels:
         out = out_dir / f"{int(p['id']):04d}.png"
@@ -266,11 +372,15 @@ def plan(data: dict, ep_dir: Path, root: Path, selection: set[int] | None = None
             seed = (seed + 1_000_003) & 0x7FFFFFFF      # a new variation
         w, h = SHOT_SIZE.get(p.get("shot", "medium"), SHOT_SIZE["medium"])
         if engine == "sdxl" and not p.get("prompt_override"):
-            prompt = sdxl_prompt_parts(p, by_id, data.get("locations", {}), style, data.get("violence"))
+            prompt = sdxl_prompt_parts(p, by_id, data.get("locations", {}), style, data.get("violence"),
+                                       tag_style)
         else:
             prompt = final_prompt(p)
+        if engine == "sdxl":
+            w, h = SDXL_SIZE.get(p.get("shot", "medium"), SDXL_SIZE["medium"])
         panel_jobs.append({"id": p["id"], "prompt": prompt, "engine": engine, "out": out, "seed": seed,
-                           "negative": sdxl_negative(data.get("violence")),
+                           "negative": sdxl_negative(data.get("violence"), key,
+                                                     [by_id[c] for c in p.get("characters", []) if c in by_id]),
                            "width": w, "height": h,
                            "refs": [cid for cid in p.get("characters", [])[:MAX_REFS] if cid in by_id]})
     return char_jobs, panel_jobs
@@ -382,14 +492,14 @@ class SDXLRenderer:
             self.pipe.set_ip_adapter_scale(0.0)
             kw["ip_adapter_image"] = Image.new("RGB", (224, 224), (128, 128, 128))
         elif len(faces) == 1:
-            self.pipe.set_ip_adapter_scale(0.6)
+            self.pipe.set_ip_adapter_scale(self.cfg.get("ip_scale", 0.6))
             kw["ip_adapter_image"] = faces[0]
         else:
             from diffusers.image_processor import IPAdapterMaskProcessor
             masks = IPAdapterMaskProcessor().preprocess(side_masks(len(faces), width, height),
                                                         height=height, width=width)
             masks = [masks.reshape(1, masks.shape[0], masks.shape[2], masks.shape[3])]
-            self.pipe.set_ip_adapter_scale([[0.55] * len(faces)])
+            self.pipe.set_ip_adapter_scale([[self.cfg.get("ip_scale", 0.6) - 0.05] * len(faces)])
             kw["ip_adapter_image"] = [faces]
             kw["cross_attention_kwargs"] = {"ip_adapter_masks": masks}
         return self.pipe(**kw).images[0]
@@ -498,8 +608,16 @@ def _draw_jobs(char_jobs, panel_jobs, renderer, root, key, log, seeds=None, seed
         log(f"[2] character portraits: {len(char_jobs)}")
     for i, j in enumerate(char_jobs, 1):
         t = time.time()
-        img = _engine(renderer, j, key).draw(j["prompt"], [], *REF_SIZE, j["seed"])
+        eng = _engine(renderer, j, key)
+        if hasattr(eng, "cfg"):
+            eng.negative = j.get("negative")
+        img = eng.draw(j["prompt"], [], *j.get("size", REF_SIZE), j["seed"])
         _save(img, j["out"])
+        if j.get("hash"):
+            log_path = j["out"].parent / PROMPT_LOG
+            drawn = load_json(log_path, {})
+            drawn[j["id"]] = j["hash"]
+            save_json(log_path, drawn)
         stats["characters"] += 1
         log(f"  {i}/{len(char_jobs)} {j['name']} -> {j['out'].name} ({time.time() - t:.1f}s)")
 
@@ -529,7 +647,7 @@ def _draw_jobs(char_jobs, panel_jobs, renderer, root, key, log, seeds=None, seed
 
 def run(panels_path: Path, renderer, root: Path, selection: set[int] | None = None,
         redo: bool = False, characters_only: bool = False, log: Callable[[str], None] = print,
-        style: str | None = None, violence: str | None = None) -> dict:
+        style: str | None = None, violence: str | None = None, redo_characters: bool = False) -> dict:
     data = _load(panels_path, root, style, violence)
     key = style_key(data["style"])
     ep_dir = panels_path.parent
@@ -537,7 +655,13 @@ def run(panels_path: Path, renderer, root: Path, selection: set[int] | None = No
     log(f"style: {STYLE_LABELS.get(key, key)} ({key})")
     seeds_path = image_dir(ep_dir, key) / "seeds.json"
     seeds = load_json(seeds_path, {})
-    char_jobs, panel_jobs = plan(data, ep_dir, root, selection, redo, seeds, key)
+    char_jobs, panel_jobs = plan(data, ep_dir, root, selection, redo, seeds, key,
+                                 redo_characters=redo_characters)
+    if char_jobs and not characters_only:
+        changed = {j["id"] for j in char_jobs if find_ref(root, j["id"], key)}
+        if changed:
+            log("portraits redrawn for: " + ", ".join(sorted(changed)) +
+                " - panels drawn before with them may look different; redraw those if needed")
     if characters_only:
         panel_jobs = []
     stats = _draw_jobs(char_jobs, panel_jobs, renderer, root, key, log, seeds, seeds_path)
@@ -640,6 +764,8 @@ def main(argv=None) -> int:
     ap.add_argument("--panels", dest="selection", default=None, help="only these panels, e.g. 3,7-9")
     ap.add_argument("--redo", action="store_true", help="draw selected panels again (new variation)")
     ap.add_argument("--characters-only", action="store_true", help="only make missing character portraits")
+    ap.add_argument("--redo-characters", action="store_true",
+                    help="draw this style's character portraits again (your own pictures are kept)")
     ap.add_argument("--style", default=None,
                     help="art style preset (" + ", ".join(STYLE_PRESETS) + ") or your own sentence")
     ap.add_argument("--violence", choices=VIOLENCE_MODES, default=None,
@@ -685,7 +811,7 @@ def main(argv=None) -> int:
             print(f"episode style -> {set_episode_style(panels_path, args.style, args.violence)}")
             args.style = args.violence = None
         stats = run(panels_path, renderer, root, selection, args.redo, args.characters_only,
-                    style=args.style, violence=args.violence)
+                    style=args.style, violence=args.violence, redo_characters=args.redo_characters)
     except KeyboardInterrupt:
         print("\nstopped - run again to continue")
         return 1

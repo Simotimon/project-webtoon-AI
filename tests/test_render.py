@@ -241,8 +241,57 @@ class RenderTests(unittest.TestCase):
         fake = FakeRenderer()
         render.style_test(self.panels, fake, self.root, [2], ["webtoon", "sdxl_anime"], log=lambda *a: None)
         prompts = [c["prompt"] for c in fake.calls]
-        self.assertTrue(any(p.startswith("masterpiece") for p in prompts))
+        self.assertTrue(any(p.startswith("1boy") and p.endswith("cel shading") for p in prompts))
         self.assertTrue(any(p.startswith("Korean webtoon style") for p in prompts))
+
+    def test_anime_tags_gender_and_sizes(self):
+        man = {"id": "dy", "name": "한도윤", "appearance": "man, 30s, short dark hair, plate carrier, 2 pouches"}
+        woman = {"id": "k", "name": "카이아", "appearance": "female, 20s, blonde hair"}
+        kid = {"id": "c", "name": "아이", "appearance": "child, 10, dusty clothes"}
+        self.assertEqual(render.subject_tags([man]), "1boy, solo, male focus, mature male")
+        self.assertEqual(render.subject_tags([man, woman]), "1boy, 1girl, mature male")
+        self.assertEqual(render.subject_tags([man, kid]), "1boy, child, male focus, mature male")
+        self.assertEqual(render.subject_tags([]), "no humans, scenery")
+        self.assertIn("feminine", render.gender_negative([man]))
+        self.assertEqual(render.gender_negative([man, woman]), "")
+        neg = render.sdxl_negative("implied", "sdxl_anime", [man])
+        self.assertIn("worst quality", neg)
+        self.assertIn("androgynous", neg)
+        parts = render.sdxl_prompt_parts({"shot": "medium", "characters": ["dy"], "action": "한도윤 leans on the SUV"},
+                                         {"dy": man}, {}, "QUALITY", tag_style=True)
+        text = render.fit_prompt(parts, lambda s: len(s.split()), 200)
+        self.assertTrue(text.startswith("1boy, solo, male focus, mature male, cowboy shot"))
+        self.assertTrue(text.endswith("QUALITY"))
+        self.assertIn("detailed background", text)
+        for w, h in render.SDXL_SIZE.values():
+            self.assertTrue(0.9e6 < w * h < 1.1e6 and w % 64 == 0 and h % 64 == 0)
+
+    def test_portraits_redrawn_when_prompt_changes(self):
+        fake = FakeRenderer()
+        render.run(self.panels, fake, self.root, characters_only=True, log=lambda *a: None)
+        n = len(fake.calls)
+        fake2 = FakeRenderer()
+        render.run(self.panels, fake2, self.root, characters_only=True, log=lambda *a: None)
+        self.assertEqual(fake2.calls, [])                                   # same prompt: kept
+        sheet = self.root / "characters" / "characters.json"
+        chars = json.loads(self.panels.read_text(encoding="utf-8"))["characters"]
+        chars[0]["appearance"] = "19-year-old soldier with a bandaged arm"
+        sheet.write_text(json.dumps(chars, ensure_ascii=False), encoding="utf-8")
+        fake3 = FakeRenderer()
+        render.run(self.panels, fake3, self.root, characters_only=True, log=lambda *a: None)
+        self.assertEqual(len(fake3.calls), 1)                               # only the edited one
+        fake4 = FakeRenderer()
+        render.run(self.panels, fake4, self.root, characters_only=True, redo_characters=True,
+                   log=lambda *a: None)
+        self.assertEqual(len(fake4.calls), n)
+        # SDXL portraits from before the check are redrawn once; klein ones are kept
+        old = self.root / "characters" / "refs" / "sdxl_anime"
+        old.mkdir(parents=True)
+        Image.new("RGB", (8, 8)).save(old / "junho.png")
+        fake5 = FakeRenderer()
+        render.run(self.panels, fake5, self.root, characters_only=True, style="sdxl_anime", log=lambda *a: None)
+        self.assertEqual(len(fake5.calls), 2)
+        self.assertEqual(fake5.calls[0]["size"], render.SDXL_REF_SIZE)
 
     def test_render_command(self):
         cmd = app.build_render_command("ep01")

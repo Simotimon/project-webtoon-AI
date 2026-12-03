@@ -76,8 +76,10 @@ def build_command(novel: str, episode: str, style: str, violence: str, model: st
 
 
 def build_render_command(episode: str, selection: str = "", style: str | None = None,
-                         violence: str | None = None) -> list[str]:
+                         violence: str | None = None, redo_characters: bool = False) -> list[str]:
     cmd = [console_python(), "-u", "-m", "webtoon_ai.render", str(output_path(episode))]
+    if redo_characters:
+        cmd.append("--redo-characters")
     if style:
         cmd += ["--style", style]
     if violence:
@@ -244,6 +246,8 @@ def main() -> int:
     ttk.Label(draw_row, text="  다시 그릴 컷:").pack(side="left")
     ttk.Entry(draw_row, textvariable=redraw_var, width=12).pack(side="left", padx=4)
     ttk.Label(draw_row, text="예: 3,7-9  (비우면 아직 안 그린 컷 전부)", foreground="#777").pack(side="left")
+    redo_chars_var = tk.BooleanVar(value=False)
+    ttk.Checkbutton(draw_row, text="인물 얼굴 새로", variable=redo_chars_var).pack(side="left", padx=(10, 0))
     r += 1
     style_row = ttk.Frame(frm)
     style_row.grid(row=r, column=1, columnspan=2, sticky="w", padx=6, pady=(6, 0))
@@ -397,7 +401,8 @@ def main() -> int:
             messagebox.showwarning("Webtoon AI", f"컷 번호를 확인하세요: {e}")
             return
         begin_render(build_render_command(ep_var.get(), redraw_var.get(), STYLES[style_var.get()],
-                                          VIOLENCE[vio_var.get()]), False)
+                                          VIOLENCE[vio_var.get()], redo_chars_var.get()), False)
+        redo_chars_var.set(False)
 
     def start():
         if state["busy"]:
