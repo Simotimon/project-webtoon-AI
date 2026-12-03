@@ -1,6 +1,6 @@
 # project-webtoon-AI
 
-A local AI pipeline that turns **novel text** into a near-photorealistic, vertical-scroll **anti-war webtoon** episode — panels, consistent characters, speech bubbles, and a final stitched strip — running fully locally on two consumer GPUs: **RTX 5060 Ti 16 GB** for the LLM and **RTX 5080 16 GB** for image generation (a single 16 GB GPU also works, just slower).
+A local AI pipeline that turns **novel text** into a vertical-scroll **anti-war webtoon** episode in comic / webtoon art — panels, consistent characters, speech bubbles, and a final stitched strip — running fully locally on two consumer GPUs: **RTX 5060 Ti 16 GB** for the LLM and **RTX 5080 16 GB** for image generation (a single 16 GB GPU also works, just slower).
 
 **Local only:** no cloud servers, no paid APIs. Internet is used only once to download model weights; after that everything runs offline on your PC.
 
@@ -8,7 +8,7 @@ A local AI pipeline that turns **novel text** into a near-photorealistic, vertic
 
 ## Look & tone
 
-- **Default style:** photorealistic cinematic film still (`--style sdxl_real`, RealVisXL 5.0). Anime / webtoon art is the other style (`--style sdxl_anime`, Animagine XL 4.0), or pass your own style tags.
+- **Default style:** comic / webtoon art (`--style sdxl_anime`, Animagine XL 4.0). Photorealistic pictures are the other style (`--style sdxl_real`, RealVisXL 5.0), or pass your own style tags (drawn with Animagine).
 - **Anti-war storyboarding rules** for the LLM: period-accurate uniforms, gear, vehicles and environments; show the human cost (fear, grief, exhaustion); never make violence look heroic or glamorous; no characters modeled on real, identifiable people.
 - **Violence mode:**
   - `--violence implied` (default) — horror shown through aftermath and symbols (an empty boot, a bloodstained letter, a trembling hand). Strongest emotionally; gore is also blocked in the negative prompt.
@@ -56,17 +56,16 @@ outputs/episode_01.png
 | Stage | Model | Why |
 |---|---|---|
 | Story → Panels | **Gemma 3 12B** (Google, via Ollama `gemma3:12b`) | Good Korean, stays in the input language, reliable JSON, fits 16 GB comfortably |
-| Images: 실사 (default) | **RealVisXL V5.0** (`SG161222/RealVisXL_V5.0`, SDXL, fp16) | Photoreal SDXL checkpoint, ~10 GB VRAM, 28 steps; **CreativeML Open RAIL++-M** (images may be sold) |
-| Images: 애니/웹툰 | **Animagine XL 4.0** (`cagliostrolab/animagine-xl-4.0`, SDXL, fp16) | Anime / manhwa line art, prompted with Danbooru tags; **CreativeML Open RAIL++-M** |
-| Faces (SDXL) | **IP-Adapter Plus Face** (`h94/IP-Adapter`, SDXL ViT-H) | Each character's portrait is used as their face in every panel; **Apache 2.0** |
-| Images: FLUX 3 Klein (trial) | **FLUX 3 Image Klein** (`black-forest-labs/flux-3-image-klein`, 5.6B, step-distilled, 16 steps) | Up to 10 reference images per picture, so characters carry over from their portraits; text encoder Qwen3-VL-4B; bf16 with CPU offload on a 16 GB card. **FLUX Kommunity License**: images may be sold while yearly revenue (with affiliates) is under US$5M. Gated: accept the license on Hugging Face and run **FLUX3 Login.bat** once |
+| Images: 실사 | **RealVisXL V5.0** (`SG161222/RealVisXL_V5.0`, SDXL, fp16) | Photoreal SDXL checkpoint, ~10 GB VRAM, 28 steps; **CreativeML Open RAIL++-M** (images may be sold) |
+| Images: 애니/웹툰 (default) | **Animagine XL 4.0** (`cagliostrolab/animagine-xl-4.0`, SDXL, fp16) | Anime / manhwa line art, prompted with Danbooru tags; **CreativeML Open RAIL++-M** |
+| Faces | **IP-Adapter Plus Face** (`h94/IP-Adapter`, SDXL ViT-H) | Each character's portrait is used as their face in every panel; **Apache 2.0** |
 | Lettering | none (Pillow) | Diffusion models are unreliable at Korean text, so bubbles and text are drawn in code |
 
 Optional: train a per-character **LoRA** (e.g. with ai-toolkit) once a main character is locked in, for the strongest consistency over many episodes.
 
 > GPUs: Gemma 3 and the image model can each have their own card (pick the drawing GPU in the app), so both stay loaded. On one 16 GB GPU the LLM is unloaded before drawing. See *Two-GPU setup*.
 >
-> FLUX.2 [klein] 4B was the image model up to v0.8.3. It was removed in v0.8.4 (the look was not good enough); the installer deletes its weights. Old style names (`realistic`, `webtoon`, …) still work and map to `sdxl_real` / `sdxl_anime`.
+> FLUX.2 [klein] 4B was the image model up to v0.8.3 and was removed in v0.8.4 (the look was not good enough). FLUX 3 Image Klein was tried in v0.9.0 and removed in v0.9.1 (photoreal-oriented; the project wants comic art). The installer deletes both models' weights if present. Old style names (`realistic`, `webtoon`, …) still work and map to `sdxl_real` / `sdxl_anime`.
 >
 > License: both SDXL checkpoints are CreativeML Open RAIL++-M and IP-Adapter is Apache 2.0 — commercial use of the images is allowed. Gemma 3 allows commercial use under the Gemma Terms of Use.
 
@@ -184,7 +183,7 @@ Panel format:
   "emotion": "shocked",
   "narration": "",
   "dialogue": [{"speaker": "minsu", "text": "뭐라고?"}],
-  "prompt": "cinematic film still, photorealistic, ... A close-up shot. Character 1: 20-year-old man, short black hair, school uniform. Turns around quickly. Expression and mood: shocked. Setting: school rooftop, rusty railings and a water tank; dusk, light rain. Clean artwork without any lettering or speech bubbles.",
+  "prompt": "masterpiece, high score, ... manhwa style, clean lineart, cel shading. A close-up shot. Character 1: 20-year-old man, short black hair, school uniform. Turns around quickly. Expression and mood: shocked. Setting: school rooftop, rusty railings and a water tank; dusk, light rain. Clean artwork without any lettering or speech bubbles.",
   "prompt_override": null
 }
 ```
@@ -211,15 +210,12 @@ webtoon-render outputs/ep01/panels.json --characters-only
 
 | key | 앱 이름 | model | prompting |
 |---|---|---|---|
-| `sdxl_real` (default) | 실사 | RealVisXL V5.0 | short descriptive phrases; negatives keep it from looking like a cartoon or CGI |
-| `sdxl_anime` | 애니/웹툰 | Animagine XL 4.0 | Danbooru tags: `1boy, male focus, mature male, cowboy shot, …` first, quality tags last; a gender guard in the negatives |
-| `flux3` | FLUX 3 Klein 실사 (시험용) | FLUX 3 Image Klein | full scene captions written by Gemma (see below); each character's portrait goes in as a reference image |
+| `sdxl_anime` (default) | 애니/웹툰 | Animagine XL 4.0 | Danbooru tags: `1boy, male focus, mature male, cowboy shot, …` first, quality tags last; a gender guard in the negatives |
+| `sdxl_real` | 실사 | RealVisXL V5.0 | short descriptive phrases; negatives keep it from looking like a cartoon or CGI |
 
-**FLUX 3 Klein** is trained on long scene captions and its own pipeline runs an 18.8 GB "prompt upsampler" LLM first. This project skips that model: **Gemma 3 (already used for the 콘티) writes the captions** with Black Forest Labs' own upsampler instructions (they ship inside diffusers), *before* drawing starts, then Gemma is unloaded if it shares the drawing GPU. Captions are cached in `outputs/_captions/flux3.json`, so redraws don't need Gemma. If Ollama isn't running the panel description is used as is (plainer pictures). The distilled model has no negative prompt; the caption itself says "no text or speech bubbles". Setup once: accept the license at https://huggingface.co/black-forest-labs/flux-3-image-klein, then run **FLUX3 Login.bat** (Hugging Face login + ~20 GB download).
+Your own style text (`--style "oil painting, thick brush strokes"`) is drawn with Animagine. Prompts are compacted to SDXL's 75-token limit (names removed, lowest-priority details dropped first) and the negative prompt blocks text and speech bubbles.
 
-Your own style text (`--style "oil painting, thick brush strokes"`) is drawn with RealVisXL. Prompts are compacted to SDXL's 75-token limit (names removed, lowest-priority details dropped first) and the negative prompt blocks text and speech bubbles.
-
-- **그림체 비교** (app) / `webtoon-render panels.json --style-test [3,22,58]` draws the same panels (3 picked automatically if none given) in every style with the same seeds (a style that can't run, e.g. FLUX 3 before login, is skipped) and opens `style-test.html` side by side.
+- **그림체 비교** (app) / `webtoon-render panels.json --style-test [3,22,58]` draws the same panels (3 picked automatically if none given) in both styles with the same seeds and opens `style-test.html` side by side.
 - Pick one in the app's **그림체** box and press 그림 그리기 (CLI: `--style sdxl_anime --set-style`): it becomes the episode's style.
 - Each style keeps its own portraits (`characters/refs/<style>/`) and panels (`outputs/<ep>/images/<style>/`), so switching back and forth never mixes looks or loses images. Pictures from the old FLUX.2 [klein] engine stay in their old folders and are not used.
 

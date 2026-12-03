@@ -158,7 +158,6 @@ Step 8 "그림 모델 다운로드: 실사 + 애니 + 얼굴 (약 17GB, 처음 �
 if ($LASTEXITCODE -ne 0) {
     Warn "그림 모델 다운로드 실패. 나중에 '그림 그리기'를 처음 누를 때 다시 받아요."
 } else { Ok "RealVisXL 5.0, Animagine XL 4.0, IP-Adapter" }
-Write-Host "  FLUX 3 Klein (시험용 그림체)은 Hugging Face 동의가 필요해요: 'FLUX3 Login.bat'을 한 번 실행하세요." -ForegroundColor Gray
 
 # ------------------------------------------------------------------ 9. shortcuts
 Step 9 "바로가기 만들기"

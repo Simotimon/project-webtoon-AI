@@ -52,19 +52,8 @@ class RenderTests(unittest.TestCase):
         self.ep.mkdir(parents=True)
         self.panels = self.ep / "panels.json"
         self.panels.write_text(json.dumps(DATA, ensure_ascii=False), encoding="utf-8")
-        self.llm_calls = []
-
-        def fake_llm(system, user):
-            self.llm_calls.append((system, user))
-            return "A detailed scene caption written by the caption model for this exact request, " + str(len(self.llm_calls))
-
-        self._hooks = (render.CAPTION_LLM, render.AFTER_CAPTIONS)
-        self.unloaded = []
-        render.CAPTION_LLM = lambda: fake_llm
-        render.AFTER_CAPTIONS = lambda: self.unloaded.append(1)
 
     def tearDown(self):
-        render.CAPTION_LLM, render.AFTER_CAPTIONS = self._hooks
         self.tmp.cleanup()
 
     def test_parse_selection(self):
@@ -177,10 +166,8 @@ class RenderTests(unittest.TestCase):
         prompts = [c["prompt"] for c in fake.calls]
         self.assertTrue(any(p.startswith("1boy") and p.endswith("cel shading") for p in prompts))
         self.assertTrue(any(p.startswith("cinematic film still") for p in prompts))
-        self.assertIn("FLUX 3 Klein", html)
-        panel_calls = [c for c in fake.calls if c["size"] not in (render.SDXL_REF_SIZE, render.FLUX3_REF_SIZE)]
-        self.assertEqual(len(panel_calls), 2 * 3)                        # 2 panels x 3 styles
-        self.assertEqual(len({c["seed"] for c in panel_calls}), 2)       # same seed per panel across styles
+        seeds = {c["seed"] for c in fake.calls if "upper body" not in c["prompt"]}
+        self.assertEqual(len(seeds), 2)                                  # same seed per panel across styles
         self.assertFalse((self.ep / "images" / "sdxl_real").exists())   # episode images untouched
 
     def test_pick_and_set_style(self):
@@ -231,8 +218,9 @@ class RenderTests(unittest.TestCase):
         self.assertTrue(str(chars[0]["out"]).endswith("refs/sdxl_real/junho.png"))
         data["style"] = "oil painting, thick brush strokes"                 # your own style tags
         chars, panels = render.plan(data, self.ep, self.root)
-        self.assertTrue(all(j["model"] == "sdxl_real" for j in chars + panels))
-        self.assertTrue(chars[0]["prompt"].startswith("oil painting"))
+        self.assertTrue(all(j["model"] == "sdxl_anime" for j in chars + panels))   # drawn with the default
+        self.assertTrue(chars[0]["prompt"].startswith("1boy, solo"))
+        self.assertTrue(chars[0]["prompt"].endswith("oil painting, thick brush strokes"))
         self.assertIn("/refs/custom-", str(chars[0]["out"]))
 
         made = []
@@ -341,8 +329,6 @@ class RenderTests(unittest.TestCase):
         huggingface_hub.scan_cache_dir = lambda: Cache()
         huggingface_hub.hf_hub_download = lambda repo, f, subfolder=None: got.append(f"{repo}/{subfolder}/{f}")
         diffusers.DiffusionPipeline.download = staticmethod(fake_pipe_download)
-        flux_orig = render.download_flux3
-        render.download_flux3 = lambda log=print: got.append("flux3") or False   # no access: still OK
         try:
             import io, contextlib
             with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -350,118 +336,11 @@ class RenderTests(unittest.TestCase):
         finally:
             (huggingface_hub.scan_cache_dir, huggingface_hub.hf_hub_download,
              diffusers.DiffusionPipeline.download) = orig
-            render.download_flux3 = flux_orig
         self.assertFalse(old.parents[1].exists())                          # klein deleted
         self.assertTrue(keep.exists())                                      # everything else kept
         self.assertIn("klein", out.getvalue())
-        self.assertEqual(got[:2], ["SG161222/RealVisXL_V5.0", "cagliostrolab/animagine-xl-4.0"])
+        self.assertEqual(got[:2], ["cagliostrolab/animagine-xl-4.0", "SG161222/RealVisXL_V5.0"])
         self.assertIn("h94/IP-Adapter/models/image_encoder/model.safetensors", got)
-        self.assertEqual(got[-1], "flux3")
-
-    @unittest.skipUnless(importlib.util.find_spec("huggingface_hub"), "huggingface_hub not installed")
-    def test_download_flux3_skips_upsampler_and_explains_gating(self):
-        import huggingface_hub
-        from types import SimpleNamespace as NS
-        specs = {
-            "transformer": NS(pretrained_model_name_or_path="bfl/klein", subfolder="transformer", revision=None,
-                              default_creation_method="from_pretrained"),
-            "text_encoder": NS(pretrained_model_name_or_path="Qwen/Qwen3-VL-4B-Instruct", subfolder="",
-                               revision="abc", default_creation_method="from_pretrained"),
-            "scheduler": NS(pretrained_model_name_or_path=None, subfolder="", revision=None,
-                            default_creation_method="from_config"),
-        }
-        got = []
-        orig = (render.Flux3Renderer.build, huggingface_hub.snapshot_download)
-        render.Flux3Renderer.build = staticmethod(lambda repo, cm=None: NS(_component_specs=specs))
-        huggingface_hub.snapshot_download = lambda repo, **k: got.append((repo, k))
-        try:
-            self.assertTrue(render.download_flux3(log=lambda *a: None))
-            self.assertEqual([g[0] for g in got], ["bfl/klein", "Qwen/Qwen3-VL-4B-Instruct"])
-            self.assertEqual(got[0][1]["allow_patterns"], ["transformer/*"])
-            self.assertIn("variants/*", got[0][1]["ignore_patterns"])
-            self.assertEqual(got[1][1]["revision"], "abc")
-
-            def gated(repo, cm=None):
-                raise OSError("401 Client Error. Cannot access gated repo for url ...")
-            render.Flux3Renderer.build = staticmethod(gated)
-            logs = []
-            self.assertFalse(render.download_flux3(log=logs.append))
-            self.assertTrue(any("FLUX3 Login.bat" in m for m in logs))
-        finally:
-            render.Flux3Renderer.build, huggingface_hub.snapshot_download = orig
-
-    def test_flux3_plan_requests(self):
-        data = json.loads(self.panels.read_text(encoding="utf-8"))
-        data["style"] = story.resolve_style("flux3")
-        chars, panels = render.plan(data, self.ep, self.root)
-        self.assertTrue(all(j["model"] == "flux3" and j["prompt"] is None for j in chars + panels))
-        self.assertEqual(chars[0]["size"], render.FLUX3_REF_SIZE)
-        self.assertIn("Character reference portrait", chars[0]["request"])
-        self.assertNotIn("준호", chars[0]["request"])
-        two = panels[1]["request"]
-        self.assertIn("Character 1 is the person in the first image, Character 2 is the person in the second", two)
-        self.assertIn("speech bubbles", two)
-        self.assertTrue(str(panels[1]["out"]).endswith("images/flux3/0002.png"))
-        self.assertTrue(panels[2]["request"].startswith("Create a new image. Character 1"))
-        self.assertIn("MINE", panels[2]["request"])                     # manual prompt is the description
-        self.assertNotIn("first image", panels[0]["request"])           # nobody in panel 1
-        self.assertIsNone(panels[0]["negative"])
-
-    def test_flux3_captions_written_cached_and_used(self):
-        fake = FakeRenderer()
-        render.run(self.panels, fake, self.root, style="flux3", log=lambda *a: None)
-        self.assertEqual(len(self.llm_calls), 2 + 3)                    # 2 portraits + 3 panels
-        self.assertEqual(self.unloaded, [1])                             # Gemma freed before drawing
-        self.assertTrue(all(c["prompt"].startswith("A detailed scene caption") for c in fake.calls))
-        self.assertTrue(all("speech bubbles" in c["prompt"] for c in fake.calls))
-        systems = [sys_ for sys_, _ in self.llm_calls]
-        users = [u for _, u in self.llm_calls]
-        self.assertTrue(users[0].startswith("TARGET CANVAS: 3:4"))      # portrait, no references
-        self.assertIn("first image", users[3])                          # panel 2 has two references
-        try:
-            from diffusers.modular_pipelines.flux3.prompt_upsampler import SYSTEM_PROMPTS
-            self.assertEqual(systems[0], SYSTEM_PROMPTS["t2i"])
-            self.assertEqual(systems[3], SYSTEM_PROMPTS["i2i"])
-        except ImportError:
-            self.assertEqual(systems[3], render._FALLBACK_SYSTEM["i2i"])
-        self.assertEqual(fake.calls[-1]["refs"], 1)                      # panel 3 uses its portrait
-        self.llm_calls.clear()                                           # redraw: captions come from the cache
-        render.run(self.panels, FakeRenderer(), self.root, style="flux3", selection={2}, redo=True,
-                   log=lambda *a: None)
-        self.assertEqual(self.llm_calls, [])
-
-    def test_flux3_without_gemma_or_with_refusal(self):
-        render.CAPTION_LLM = lambda: None
-        fake = FakeRenderer()
-        render.run(self.panels, fake, self.root, style="flux3", characters_only=True, log=lambda *a: None)
-        self.assertTrue(all(c["prompt"].startswith(story.STYLE_PRESETS["flux3"]) for c in fake.calls))
-        self.assertFalse(render.caption_path(self.root, "flux3").exists())   # plain text is not cached
-        self.assertIsNone(render.clean_caption("I'm sorry, but I can't help with that request about war."))
-        self.assertIsNone(render.clean_caption("short"))
-        self.assertEqual(render.clean_caption('Caption: "A long enough caption of a ruined street at dawn, smoke."'),
-                         "A long enough caption of a ruined street at dawn, smoke. " + render.NO_TEXT)
-
-    def test_flux3_engine_and_errors(self):
-        multi = render.MultiRenderer()
-        eng = multi.for_model("flux3")
-        self.assertIsInstance(eng, render.Flux3Renderer)
-        self.assertEqual(eng.cfg["steps"], 16)
-        self.assertIsInstance(multi.for_model("sdxl_real"), render.SDXLRenderer)
-        self.assertIn("FLUX3 Login.bat", render.friendly_error(OSError("401 Client Error: gated repo")))
-        self.assertEqual(render.checkpoint_for("flux3"), "flux3")
-        self.assertEqual(render.checkpoint_for("custom-123456"), "sdxl_real")
-
-    def test_style_test_survives_a_failing_style(self):
-        class Picky(FakeRenderer):
-            def for_model(self, model):
-                if model == "flux3":
-                    raise OSError("401 gated repo")
-                return self
-        logs = []
-        page = render.style_test(self.panels, Picky(), self.root, [2], log=logs.append)
-        self.assertTrue(page.exists())
-        self.assertTrue(any("skipped flux3" in m for m in logs))
-        self.assertTrue((self.ep / "images" / "_styletest" / "sdxl_anime" / "0002.png").exists())
 
     def test_render_command(self):
         cmd = app.build_render_command("ep01")

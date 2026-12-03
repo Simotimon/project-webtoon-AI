@@ -2,6 +2,18 @@
 
 All changes are logged here, newest first.
 
+## v0.9.1 — 2026-12-03
+### Removed
+- **FLUX 3 Image Klein** (the v0.9.0 trial style) and everything that came with it: the engine, the Gemma caption step, `FLUX3 Login.bat`, the installer hint. Reason: it is photoreal-oriented and the project wants comic / webtoon art
+  - `--download` (installer step 8) also deletes its weights if they were downloaded
+  - an episode saved with the `flux3` style opens as 애니/웹툰
+### Changed
+- **Default style is now 애니/웹툰 (Animagine XL 4.0)** - first in the app's 그림체 box and the default for new 콘티. 실사 (RealVisXL 5.0) stays as an option
+- Your own style text is drawn with Animagine (subject tags first, your text last)
+- `transformers>=4.51` again (the 4.57 bump was only for FLUX 3)
+- README: comic art as the default look
+- 62 tests
+
 ## v0.9.0 — 2026-12-03
 ### Added
 - **FLUX 3 Image Klein** as a third style: **FLUX 3 Klein 실사 (시험용)** (`flux3`)

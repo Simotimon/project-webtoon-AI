@@ -4,15 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "webtoon-ai"
-version = "0.9.0"
-description = "Local novel-to-webtoon pipeline (Gemma 3 + SDXL / FLUX 3 Klein)"
+version = "0.9.1"
+description = "Local novel-to-webtoon pipeline (Gemma 3 + SDXL)"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []  # stage [1] uses only the standard library
 
 [project.optional-dependencies]
 # torch: install the CUDA build first (see scripts/install.ps1), then .[image]
-image = ["diffusers>=0.43", "transformers>=4.57", "accelerate", "safetensors", "huggingface_hub", "Pillow"]
+image = ["diffusers>=0.43", "transformers>=4.51", "accelerate", "safetensors", "huggingface_hub", "Pillow"]
 
 [project.scripts]
 webtoon-story = "webtoon_ai.story:main"
