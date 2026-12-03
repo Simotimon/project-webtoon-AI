@@ -426,6 +426,18 @@ class RenderTests(unittest.TestCase):
         self.assertIn("webtoon-render panels.json --style-test", text)
         self.assertIn("hello log", text)
 
+    def test_long_prompts_split_at_commas(self):
+        count = lambda s: len(s.split()) + 2                # 1 token per word, plus start/end
+        text = ", ".join(f"w{i} x y" for i in range(60))     # 180 words
+        chunks = render.pack_chunks(text, count, size=75)
+        self.assertGreater(len(chunks), 1)
+        self.assertTrue(all(count(c) <= 77 for c in chunks))
+        self.assertEqual(", ".join(chunks), text)            # nothing lost, cut only at commas
+        self.assertEqual(render.pack_chunks("", count), [""])
+        self.assertGreater(render.SDXL_LONG_TOKENS, render.SDXL_TOKENS)
+        parts = [("1boy", 99), ("worn tactical gear", 80), ("desert", 70), ("dawn light", 50)]
+        self.assertIn("dawn light", render.fit_prompt(parts, count, render.SDXL_LONG_TOKENS))
+
     def test_render_command(self):
         cmd = app.build_render_command("ep01")
         self.assertEqual(cmd[1:4], ["-u", "-m", "webtoon_ai.render"])

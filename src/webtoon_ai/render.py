@@ -77,6 +77,10 @@ SDXL_NEGATIVE = ("text, letters, words, speech bubble, caption, watermark, signa
                  "bad anatomy, bad hands, extra fingers, missing fingers, deformed, blurry, jpeg artifacts, "
                  "duplicate, clone, cropped")
 SDXL_TOKENS = 75
+# SDXL's text encoders read 75 tokens at a time. Longer prompts are split at commas
+# into 75-token pieces, each encoded on its own and joined, so the place, props
+# and light of a scene are not cut off. Prompts are fitted to about this many tokens.
+SDXL_LONG_TOKENS = 200
 
 
 def checkpoint_for(key: str) -> str:
@@ -228,6 +232,22 @@ def fit_prompt(parts, count_tokens, limit: int = SDXL_TOKENS) -> str:
         if count_tokens(text) <= limit or len(keep) <= 1:
             return text
         keep.remove(min(keep, key=lambda x: x[1]))
+
+
+def pack_chunks(text: str, count_tokens, size: int = SDXL_TOKENS) -> list[str]:
+    """Split a prompt at commas into pieces that each fit one 75-token window
+    (count_tokens counts the 2 start/end tokens too)."""
+    pieces = [s.strip() for s in text.split(",") if s.strip()]
+    chunks, cur = [], []
+    for piece in pieces:
+        if cur and count_tokens(", ".join(cur + [piece])) > size + 2:
+            chunks.append(", ".join(cur))
+            cur = [piece]
+        else:
+            cur.append(piece)
+    if cur:
+        chunks.append(", ".join(cur))
+    return chunks or [""]
 
 
 def face_crop(img):
@@ -505,15 +525,41 @@ class SDXLRenderer:
     def count_tokens(self, text: str) -> int:
         return len(self.pipe.tokenizer(text).input_ids)
 
+    def long_embeds(self, prompt: str, negative: str) -> dict:
+        """Prompt embeddings without the 75-token cut: each comma-packed piece is
+        encoded by both text encoders and the pieces are joined. Positive and
+        negative get the same number of pieces (empty ones pad the shorter)."""
+        pos = pack_chunks(prompt, self.count_tokens)
+        neg = pack_chunks(negative, self.count_tokens)
+        n = max(len(pos), len(neg))
+        pos += [""] * (n - len(pos))
+        neg += [""] * (n - len(neg))
+        device = getattr(self.pipe, "_execution_device", None)
+
+        def enc(texts):
+            embeds, pooled = [], None
+            for text in texts:
+                pe, _, pp, _ = self.pipe.encode_prompt(prompt=text, device=device,
+                                                       do_classifier_free_guidance=False)
+                embeds.append(pe)
+                pooled = pp if pooled is None else pooled       # pooled from the first piece
+            return self.torch.cat(embeds, dim=1), pooled
+
+        pe, pp = enc(pos)
+        ne, npp = enc(neg)
+        return {"prompt_embeds": pe, "pooled_prompt_embeds": pp,
+                "negative_prompt_embeds": ne, "negative_pooled_prompt_embeds": npp}
+
     def draw(self, prompt, refs: list, width: int, height: int, seed: int):
         from PIL import Image
         self.load()
         if not isinstance(prompt, str):
-            prompt = fit_prompt(prompt, self.count_tokens)
+            prompt = fit_prompt(prompt, self.count_tokens, SDXL_LONG_TOKENS)
         gen = self.torch.Generator(device="cpu").manual_seed(int(seed))
-        kw = dict(prompt=prompt, negative_prompt=getattr(self, "negative", None) or SDXL_NEGATIVE,
-                  width=width, height=height,
-                  num_inference_steps=self.cfg["steps"], guidance_scale=self.cfg["cfg"], generator=gen)
+        negative = getattr(self, "negative", None) or SDXL_NEGATIVE
+        kw = dict(width=width, height=height,
+                  num_inference_steps=self.cfg["steps"], guidance_scale=self.cfg["cfg"], generator=gen,
+                  **self.long_embeds(prompt, negative))
         faces = [face_crop(r) for r in refs]
         scale = self.cfg.get("ip_scale", 0.6)
         if not faces:                                   # adapter loaded: feed it nothing that matters

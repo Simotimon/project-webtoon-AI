@@ -2,6 +2,12 @@
 
 All changes are logged here, newest first.
 
+## v0.10.5 — 2026-12-03
+### Fixed
+- **SDXL styles (애니/웹툰, Illustrious) ignored much of the scene**: SDXL's text encoders read only 75 tokens, so a panel's outfit, place and light were cut before drawing (cut 1 lost "worn tactical gear, desert, rocky terrain, pre-dawn" - hence the empty background and the hoodie). Prompts are now fitted to ~200 tokens, split at commas into 75-token pieces, each encoded by both text encoders and joined (positive and negative padded to the same number of pieces; pooled embedding from the first piece). Checked on the real SDXL pipeline: a one-piece prompt gives a pixel-identical picture to before; long prompts and 0/1/2 face references draw fine
+- Anima was unaffected (no token limit)
+- 68 tests
+
 ## v0.10.4 — 2026-12-03
 ### Fixed
 - **▶ 시작 on an episode that already has a storyboard** just failed with "panels.json already exists. Use --fresh ...". The app now asks:
