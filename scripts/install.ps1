@@ -1,6 +1,7 @@
 ﻿# Webtoon AI installer - run through Install.bat (double-click).
 # Installs Python 3.13 and Ollama if missing, sets up the app and the image
-# engine (PyTorch CUDA + diffusers), downloads Gemma 3 12B and FLUX.2 [klein] 4B,
+# engine (PyTorch CUDA + diffusers), downloads Gemma 3 12B and the SDXL image models
+# (RealVisXL 5.0, Animagine XL 4.0, IP-Adapter), deletes the old FLUX.2 [klein] model,
 # detects the GPUs, makes shortcuts. Safe to re-run: finished steps are quick.
 
 # Native tools (pip, winget, ollama) write progress to stderr; check exit codes instead.
@@ -8,7 +9,6 @@ $ErrorActionPreference = "Continue"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 $Model = "gemma3:12b"
-$ImageModel = "black-forest-labs/FLUX.2-klein-4B"
 
 function Step($n, $msg) { Write-Host ""; Write-Host "[$n/9] $msg" -ForegroundColor Cyan }
 function Ok($msg)   { Write-Host "  OK  $msg" -ForegroundColor Green }
@@ -153,11 +153,11 @@ if ($startedHere) { Stop-Process -Id $startedHere.Id -Force -ErrorAction Silentl
 Ok $Model
 
 # ------------------------------------------------------------------ 8. image model
-Step 8 "FLUX.2 [klein] 4B 그림 모델 다운로드 (약 16GB, 처음 한 번만)"
-& $venvPy -c "from huggingface_hub import snapshot_download as d; print(d('$ImageModel'))"
+Step 8 "그림 모델 다운로드: 실사 + 애니 + 얼굴 (약 17GB, 처음 한 번만) / 옛 FLUX.2 klein 삭제"
+& $venvPy -u -m webtoon_ai.render --download
 if ($LASTEXITCODE -ne 0) {
     Warn "그림 모델 다운로드 실패. 나중에 '그림 그리기'를 처음 누를 때 다시 받아요."
-} else { Ok $ImageModel }
+} else { Ok "RealVisXL 5.0, Animagine XL 4.0, IP-Adapter" }
 
 # ------------------------------------------------------------------ 9. shortcuts
 Step 9 "바로가기 만들기"

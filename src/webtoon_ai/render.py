@@ -1,14 +1,17 @@
-"""[2] character reference sheets + [3] panel images, with FLUX.2 [klein].
+"""[2] character portraits + [3] panel images, with SDXL.
 
-Runs on the image GPU (the RTX 5080 in the two-GPU setup) and never sends
-anything off the PC. Model weights download once from Hugging Face.
+Runs on the image GPU and never sends anything off the PC. Model weights
+download once from Hugging Face.
 
-  [2] characters/refs/<id>.png  one portrait per character, made once per series.
-      Don't like one? Delete it (or drop in your own picture with the same
-      name) and render again.
-  [3] outputs/<episode>/images/0001.png ...  one image per panel. Each panel
-      gets its characters' portraits as reference images (max 4), so faces and
-      outfits stay the same from panel to panel.
+  Styles = SDXL checkpoints (images may be sold, CreativeML Open RAIL++-M):
+      sdxl_real   RealVisXL V5.0      photorealistic (default)
+      sdxl_anime  Animagine XL 4.0    anime / webtoon
+  Faces: IP-Adapter Plus Face (Apache 2.0) - each character's portrait is
+  used as their face, one face per left-to-right strip of the panel.
+
+  [2] characters/refs/<style>/<id>.png  one portrait per character and style.
+      Put your own picture in characters/refs/custom/<id>.png to use it instead.
+  [3] outputs/<episode>/images/<style>/0001.png ...  one image per panel.
 
 Already-drawn images are skipped, so a stopped run continues where it left off.
 
@@ -30,29 +33,22 @@ from pathlib import Path
 from typing import Callable
 
 from . import gpu
-from .story import (MAX_REFS, STYLE_LABELS, STYLE_PRESETS, build_prompt, final_prompt, load_json,
-                    rebuild_prompts, resolve_style, save_json, style_engine, style_key, visual_text,
+from .story import (DEFAULT_STYLE_KEY, MAX_REFS, STYLE_LABELS, STYLE_PRESETS, final_prompt, load_json,
+                    rebuild_prompts, resolve_style, save_json, style_key, visual_text,
                     is_violent, VIOLENCE_MODES)
 
-MODELS = {
-    # name: (Hugging Face repo, steps, guidance, license)
-    "klein-4b": ("black-forest-labs/FLUX.2-klein-4B", 4, 1.0, "Apache 2.0 (commercial use OK)"),
-    "klein-9b": ("black-forest-labs/FLUX.2-klein-9B", 4, 1.0, "FLUX Non-Commercial"),
-}
-DEFAULT_MODEL = "klein-4b"
-
-# SDXL engine: one checkpoint per look; IP-Adapter (Apache 2.0) keeps faces.
+# One SDXL checkpoint per style; IP-Adapter (Apache 2.0) keeps faces.
 SDXL_MODELS = {
+    "sdxl_real": {"repo": "SG161222/RealVisXL_V5.0", "scheduler": "dpmpp_2m_karras", "steps": 28, "cfg": 5.0,
+                  "tags": False, "ip_scale": 0.6,
+                  "negative": "cartoon, anime, illustration, painting, cgi, plastic skin",
+                  "license": "CreativeML Open RAIL++-M (commercial OK)"},
     # tags=True: the checkpoint is trained on Danbooru-style tags (subject tags first, quality tags last)
     "sdxl_anime": {"repo": "cagliostrolab/animagine-xl-4.0", "scheduler": "euler_a", "steps": 28, "cfg": 5.0,
                    "tags": True, "ip_scale": 0.5,
                    "negative": "worst quality, low quality, low score, bad score, average score, username, "
                                "error, extra digits, fewer digits",
                    "license": "CreativeML Open RAIL++-M (commercial OK)"},
-    "sdxl_real": {"repo": "SG161222/RealVisXL_V5.0", "scheduler": "dpmpp_2m_karras", "steps": 28, "cfg": 5.0,
-                  "tags": False, "ip_scale": 0.6,
-                  "negative": "cartoon, anime, illustration, painting, cgi, plastic skin",
-                  "license": "CreativeML Open RAIL++-M (commercial OK)"},
 }
 # SDXL was trained on these ~1 MP sizes; other sizes look worse
 SDXL_SIZE = {
@@ -66,16 +62,11 @@ SDXL_NEGATIVE = ("text, letters, words, speech bubble, caption, watermark, signa
                  "duplicate, clone, cropped")
 SDXL_TOKENS = 75
 
-# (width, height) per shot type - multiples of 16, ~0.5-0.8 MP for speed
-SHOT_SIZE = {
-    "establishing": (1024, 576), "wide": (1024, 640), "medium": (1024, 768),
-    "full body": (768, 1024), "close-up": (1024, 768), "extreme close-up": (1024, 512),
-}
-REF_SIZE = (768, 1024)
 
-CHAR_SHEET = ("{style}. Character reference portrait of {name}: {look}. Half-body, facing the viewer, "
-              "neutral expression, arms relaxed, plain light grey background, soft even studio light, "
-              "sharp focus on the face and outfit. No text.")
+def checkpoint_for(key: str) -> str:
+    """Which checkpoint draws a style: its own, or RealVisXL for your own style tags."""
+    return key if key in SDXL_MODELS else DEFAULT_STYLE_KEY
+
 
 
 # ------------------------------------------------------------------ SDXL prompts
@@ -275,9 +266,14 @@ def image_path(ep_dir: Path, panel_id: int, key: str) -> Path:
     return image_dir(ep_dir, key) / f"{int(panel_id):04d}.png"
 
 
-def migrate_legacy(root: Path, ep_dir: Path, key: str, log: Callable[[str], None] = print) -> int:
-    """v0.6.x kept images directly in characters/refs/ and <ep>/images/.
-    Move them into the per-style folders (never deletes anything)."""
+OLD_ENGINE_KEY = "_klein"    # pictures of the removed FLUX.2 [klein] engine
+
+
+def migrate_legacy(root: Path, ep_dir: Path, key: str = OLD_ENGINE_KEY,
+                   log: Callable[[str], None] = print) -> int:
+    """v0.6.x kept images directly in characters/refs/ and <ep>/images/; they
+    were drawn by FLUX.2 [klein]. Move them aside into _klein folders so the
+    SDXL styles never mistake them for their own (never deletes anything)."""
     moved = 0
     pairs = [(root / "characters" / "refs", ref_dir(root, key)), (ep_dir / "images", image_dir(ep_dir, key))]
     for src, dst in pairs:
@@ -321,20 +317,17 @@ def plan(data: dict, ep_dir: Path, root: Path, selection: set[int] | None = None
         for cid in p.get("characters", [])[:MAX_REFS]:
             if cid in by_id and cid not in used:
                 used.append(cid)
-    engine = style_engine(key)
+    model = checkpoint_for(key)
     style = data.get("style", "").rstrip(". ")
-
-    tag_style = engine == "sdxl" and SDXL_MODELS.get(key, {}).get("tags", False)
+    tag_style = SDXL_MODELS[model].get("tags", False)
 
     def char_prompt(cid):
         look = (by_id[cid].get("appearance") or "a person").rstrip(". ")
-        if engine == "sdxl" and tag_style:
+        if tag_style:
             return (f"{subject_tags([by_id[cid]])}, upper body, looking at viewer, three-quarter view, "
                     f"simple background, grey background, {look}, {style}")
-        if engine == "sdxl":
-            return (f"{style}, solo, upper body portrait, looking at viewer, three-quarter view, "
-                    f"neutral expression, plain light grey background, {look}")
-        return CHAR_SHEET.format(style=style, name=by_id[cid].get("name", cid), look=look)
+        return (f"{style}, solo, upper body portrait, looking at viewer, three-quarter view, "
+                f"neutral expression, plain light grey background, {look}")
 
     drawn = load_json(ref_dir(root, key) / PROMPT_LOG, {})
 
@@ -350,14 +343,14 @@ def plan(data: dict, ep_dir: Path, root: Path, selection: set[int] | None = None
         if redo_characters:
             return True
         old = drawn.get(cid)
-        if old is None:                  # portraits from before this check: SDXL ones were drawn with weak prompts
-            return engine == "sdxl"
+        if old is None:                  # portraits from before this check were drawn with weak prompts
+            return True
         return old != _phash(char_prompt(cid))
 
-    char_jobs = [{"id": cid, "name": by_id[cid].get("name", cid), "engine": engine,
+    char_jobs = [{"id": cid, "name": by_id[cid].get("name", cid), "model": model,
                   "prompt": char_prompt(cid), "hash": _phash(char_prompt(cid)),
-                  "size": SDXL_REF_SIZE if engine == "sdxl" else REF_SIZE,
-                  "negative": sdxl_negative("implied", key, [by_id[cid]]) if engine == "sdxl" else None,
+                  "size": SDXL_REF_SIZE,
+                  "negative": sdxl_negative("implied", model, [by_id[cid]]),
                   "out": ref_dir(root, key) / f"{cid}.png",
                   "seed": zlib.crc32(f"ref:{cid}".encode()) & 0x7FFFFFFF}
                  for cid in used if needs_portrait(cid)]
@@ -366,20 +359,17 @@ def plan(data: dict, ep_dir: Path, root: Path, selection: set[int] | None = None
         out = out_dir / f"{int(p['id']):04d}.png"
         if out.exists() and not redo:
             continue
-        key = str(p["id"])
-        seed = seeds.get(key, base_seed(ep_dir.name, p["id"]))
+        seed = seeds.get(str(p["id"]), base_seed(ep_dir.name, p["id"]))
         if redo and out.exists():
             seed = (seed + 1_000_003) & 0x7FFFFFFF      # a new variation
-        w, h = SHOT_SIZE.get(p.get("shot", "medium"), SHOT_SIZE["medium"])
-        if engine == "sdxl" and not p.get("prompt_override"):
+        if p.get("prompt_override"):
+            prompt = final_prompt(p)
+        else:
             prompt = sdxl_prompt_parts(p, by_id, data.get("locations", {}), style, data.get("violence"),
                                        tag_style)
-        else:
-            prompt = final_prompt(p)
-        if engine == "sdxl":
-            w, h = SDXL_SIZE.get(p.get("shot", "medium"), SDXL_SIZE["medium"])
-        panel_jobs.append({"id": p["id"], "prompt": prompt, "engine": engine, "out": out, "seed": seed,
-                           "negative": sdxl_negative(data.get("violence"), key,
+        w, h = SDXL_SIZE.get(p.get("shot", "medium"), SDXL_SIZE["medium"])
+        panel_jobs.append({"id": p["id"], "prompt": prompt, "model": model, "out": out, "seed": seed,
+                           "negative": sdxl_negative(data.get("violence"), model,
                                                      [by_id[c] for c in p.get("characters", []) if c in by_id]),
                            "width": w, "height": h,
                            "refs": [cid for cid in p.get("characters", [])[:MAX_REFS] if cid in by_id]})
@@ -387,53 +377,6 @@ def plan(data: dict, ep_dir: Path, root: Path, selection: set[int] | None = None
 
 
 # ------------------------------------------------------------------ drawing
-
-class Renderer:
-    """Loads FLUX.2 [klein] lazily on first use."""
-
-    def __init__(self, model: str = DEFAULT_MODEL, offload: bool = True, steps: int | None = None,
-                 log: Callable[[str], None] = print):
-        self.repo, self.steps, self.guidance, self.license = MODELS[model]
-        if steps:
-            self.steps = steps
-        self.offload, self.log, self.pipe = offload, log, None
-
-    def load(self):
-        if self.pipe is not None:
-            return
-        import torch
-        from diffusers import Flux2KleinPipeline
-        if not torch.cuda.is_available():
-            raise RuntimeError("CUDA GPU not available - check the NVIDIA driver / PyTorch CUDA install")
-        self.log(f"loading {self.repo} on {torch.cuda.get_device_name(0)} "
-                 f"(first time downloads ~16 GB) ...")
-        t = time.time()
-        pipe = Flux2KleinPipeline.from_pretrained(self.repo, torch_dtype=torch.bfloat16)
-        if self.offload:
-            pipe.enable_model_cpu_offload()      # text encoder and transformer take turns on the GPU
-        else:
-            pipe.to("cuda")
-        pipe.set_progress_bar_config(disable=True)
-        self.pipe, self.torch = pipe, torch
-        self.log(f"model ready ({time.time() - t:.0f}s)")
-
-    def close(self):
-        self.pipe = None
-        try:
-            import torch
-            torch.cuda.empty_cache()
-        except Exception:
-            pass
-
-    def draw(self, prompt: str, refs: list, width: int, height: int, seed: int):
-        self.load()
-        gen = self.torch.Generator(device="cpu").manual_seed(int(seed))
-        kwargs = dict(prompt=prompt, width=width, height=height, num_inference_steps=self.steps,
-                      guidance_scale=self.guidance, generator=gen)
-        if refs:
-            kwargs["image"] = refs if len(refs) > 1 else refs[0]
-        return self.pipe(**kwargs).images[0]
-
 
 class SDXLRenderer:
     """SDXL checkpoint + IP-Adapter Plus Face (one face per character,
@@ -514,25 +457,20 @@ class SDXLRenderer:
 
 
 class MultiRenderer:
-    """Hands out the right engine for a style; only one model is kept on the
-    GPU at a time."""
+    """Hands out the checkpoint for a style; only one is kept on the GPU at a time."""
 
-    def __init__(self, klein_model: str = DEFAULT_MODEL, offload: bool = True, steps: int | None = None,
-                 log: Callable[[str], None] = print):
-        self.klein_args = (klein_model, offload, steps)
+    def __init__(self, offload: bool = False, steps: int | None = None, log: Callable[[str], None] = print):
+        self.offload, self.steps = offload, steps
         self.log, self.current, self.name = log, None, None
 
-    def for_engine(self, engine: str, key: str | None = None):
-        name = engine if engine == "klein" else key
-        if name != self.name:
+    def for_model(self, model: str):
+        if model != self.name:
             if self.current is not None and hasattr(self.current, "close"):
                 self.current.close()
-            if engine == "klein":
-                m, off, st = self.klein_args
-                self.current = Renderer(m, offload=off, steps=st, log=self.log)
-            else:
-                self.current = SDXLRenderer(key, log=self.log)
-            self.name = name
+            self.current = SDXLRenderer(model, offload=self.offload, log=self.log)
+            if self.steps:
+                self.current.cfg = dict(self.current.cfg, steps=self.steps)
+            self.name = model
         return self.current
 
 
@@ -594,8 +532,8 @@ def set_episode_style(panels_path: Path, style: str | None, violence: str | None
 
 
 def _engine(renderer, job, key):
-    if hasattr(renderer, "for_engine"):
-        return renderer.for_engine(job.get("engine", "klein"), key)
+    if hasattr(renderer, "for_model"):
+        return renderer.for_model(job.get("model") or checkpoint_for(key))
     return renderer
 
 
@@ -609,9 +547,8 @@ def _draw_jobs(char_jobs, panel_jobs, renderer, root, key, log, seeds=None, seed
     for i, j in enumerate(char_jobs, 1):
         t = time.time()
         eng = _engine(renderer, j, key)
-        if hasattr(eng, "cfg"):
-            eng.negative = j.get("negative")
-        img = eng.draw(j["prompt"], [], *j.get("size", REF_SIZE), j["seed"])
+        eng.negative = j.get("negative")
+        img = eng.draw(j["prompt"], [], *j["size"], j["seed"])
         _save(img, j["out"])
         if j.get("hash"):
             log_path = j["out"].parent / PROMPT_LOG
@@ -632,8 +569,7 @@ def _draw_jobs(char_jobs, panel_jobs, renderer, root, key, log, seeds=None, seed
                 with Image.open(rp) as im:
                     refs.append(prepare_ref(im))
         eng = _engine(renderer, j, key)
-        if j.get("negative") and hasattr(eng, "cfg"):
-            eng.negative = j["negative"]
+        eng.negative = j.get("negative")
         img = eng.draw(j["prompt"], refs, j["width"], j["height"], j["seed"])
         _save(img, j["out"])
         if seeds_path is not None:
@@ -651,8 +587,9 @@ def run(panels_path: Path, renderer, root: Path, selection: set[int] | None = No
     data = _load(panels_path, root, style, violence)
     key = style_key(data["style"])
     ep_dir = panels_path.parent
-    migrate_legacy(root, ep_dir, style_key(load_json(panels_path).get("style", "")), log)
-    log(f"style: {STYLE_LABELS.get(key, key)} ({key})")
+    migrate_legacy(root, ep_dir, log=log)
+    m = SDXL_MODELS[checkpoint_for(key)]
+    log(f"style: {STYLE_LABELS.get(key, key)} ({key}) - {m['repo']}, {m['license']}")
     seeds_path = image_dir(ep_dir, key) / "seeds.json"
     seeds = load_json(seeds_path, {})
     char_jobs, panel_jobs = plan(data, ep_dir, root, selection, redo, seeds, key,
@@ -697,7 +634,7 @@ def style_test(panels_path: Path, renderer, root: Path, ids: list[int] | None = 
     """Draw the same panels in several styles and write a comparison page."""
     base = _load(panels_path, root)
     ep_dir = panels_path.parent
-    migrate_legacy(root, ep_dir, style_key(base.get("style", "")), log)
+    migrate_legacy(root, ep_dir, log=log)
     ids = ids or pick_test_panels(base)
     styles = styles or list(STYLE_PRESETS)
     log(f"style test: panels {ids} in {len(styles)} styles")
@@ -742,6 +679,47 @@ p {{ color:#9a968e; }}
     return page
 
 
+# ------------------------------------------------------------------ models on disk
+
+OLD_REPOS = ("black-forest-labs/FLUX.2-klein-4B", "black-forest-labs/FLUX.2-klein-9B")   # removed engine
+
+
+def remove_old_models(log: Callable[[str], None] = print) -> float:
+    """Delete the FLUX.2 [klein] weights from the Hugging Face cache.
+    Returns the GB freed."""
+    import shutil
+    from huggingface_hub import scan_cache_dir
+    try:
+        cache = scan_cache_dir()
+    except Exception:                    # no cache folder yet
+        return 0.0
+    freed = 0.0
+    for repo in cache.repos:
+        if repo.repo_id in OLD_REPOS:
+            shutil.rmtree(repo.repo_path, ignore_errors=True)
+            freed += repo.size_on_disk / 1e9
+            log(f"deleted {repo.repo_id} ({repo.size_on_disk / 1e9:.1f} GB)")
+    return freed
+
+
+def download_models(log: Callable[[str], None] = print) -> None:
+    """Fetch both SDXL checkpoints (fp16) and the IP-Adapter face model once."""
+    from diffusers import DiffusionPipeline
+    from huggingface_hub import hf_hub_download
+    for key, m in SDXL_MODELS.items():
+        log(f"{STYLE_LABELS.get(key, key)}: {m['repo']} ...")
+        try:
+            DiffusionPipeline.download(m["repo"], variant="fp16", use_safetensors=True)
+        except (OSError, ValueError):
+            DiffusionPipeline.download(m["repo"], use_safetensors=True)
+    repo, sub, weight, enc = IP_ADAPTER
+    log(f"IP-Adapter: {repo} ...")
+    hf_hub_download(repo, weight, subfolder=sub)
+    for f in ("config.json", "model.safetensors"):
+        hf_hub_download(repo, f, subfolder=enc)
+    log("models ready")
+
+
 # ------------------------------------------------------------------ cli
 
 def missing_packages() -> list[str]:
@@ -756,7 +734,7 @@ def main(argv=None) -> int:
     missing = missing_packages()
     if missing:
         print("그림 엔진이 아직 설치되지 않았어요 (없음: " + ", ".join(missing) + ").")
-        print("-> 프로젝트 폴더의 Install.bat을 다시 실행하세요. 그림 엔진(약 3GB)과 그림 모델(약 16GB)을 받아요.")
+        print("-> 프로젝트 폴더의 Install.bat을 다시 실행하세요. 그림 엔진(약 3GB)과 그림 모델(약 17GB)을 받아요.")
         print("   다 끝나면 앱을 껐다 켜고 다시 '그림 그리기'를 누르세요.")
         return 3
     ap = argparse.ArgumentParser(prog="webtoon-render", description="Draw character portraits and panels")
@@ -775,10 +753,22 @@ def main(argv=None) -> int:
     ap.add_argument("--style-test", nargs="?", const="auto", default=None, metavar="PANELS",
                     help="draw these panels (default: 3 picked automatically) in every style and compare")
     ap.add_argument("--styles", default=None, help="styles for --style-test, comma-separated")
-    ap.add_argument("--model", choices=list(MODELS), default=DEFAULT_MODEL)
-    ap.add_argument("--steps", type=int, default=None)
-    ap.add_argument("--no-offload", action="store_true", help="keep the whole model on the GPU (needs more VRAM)")
+    ap.add_argument("--steps", type=int, default=None, help="sampling steps (default 28)")
+    ap.add_argument("--offload", action="store_true",
+                    help="move model parts to RAM between uses (slower; for cards under 12 GB)")
     ap.add_argument("--root", default=str(gpu.PROJECT_ROOT))
+    if argv is None:
+        argv = sys.argv[1:]
+    if "--download" in argv:                 # installer: models only, no episode needed
+        try:
+            freed = remove_old_models()
+            if freed:
+                print(f"old FLUX.2 [klein] model removed: {freed:.1f} GB freed")
+            download_models()
+        except Exception as e:
+            print(f"error: {e}")
+            return 1
+        return 0
     args = ap.parse_args(argv)
 
     cfg = gpu.load_config()
@@ -798,9 +788,7 @@ def main(argv=None) -> int:
         return 2
     panels_path = Path(args.panels)
     root = Path(args.root)
-    renderer = MultiRenderer(args.model, offload=not args.no_offload, steps=args.steps)
-    print(f"klein model: {args.model} ({MODELS[args.model][3]}); SDXL styles: "
-          + ", ".join(f"{k} ({v['license']})" for k, v in SDXL_MODELS.items()))
+    renderer = MultiRenderer(offload=args.offload, steps=args.steps)
     try:
         if args.style_test is not None:
             ids = None if args.style_test == "auto" else sorted(parse_selection(args.style_test) or [])

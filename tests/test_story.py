@@ -71,8 +71,8 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(p1["location"], p2["location"])
         self.assertIn("rusty railings", p2["prompt"])            # first description is kept
         self.assertNotIn("DIFFERENT", p2["prompt"])
-        self.assertIn("Character 1 (reference image 1): 20-year-old woman", p2["prompt"])
-        self.assertIn("Character 2 (reference image 2): 20-year-old man", p2["prompt"])
+        self.assertIn("Character 1: 20-year-old woman", p2["prompt"])
+        self.assertIn("Character 2: 20-year-old man", p2["prompt"])
 
     def test_new_character_in_later_chunk(self):
         text = "가. " * 400
@@ -117,9 +117,21 @@ class PanelTests(unittest.TestCase):
 
 class StyleViolenceTests(unittest.TestCase):
     def test_presets_and_custom_style(self):
-        self.assertEqual(story.resolve_style("Webtoon"), story.STYLE_PRESETS["webtoon"])
+        self.assertEqual(story.resolve_style("SDXL_Anime"), story.STYLE_PRESETS["sdxl_anime"])
         self.assertEqual(story.resolve_style("oil painting"), "oil painting")
-        self.assertIn("semi-realistic", story.DEFAULT_STYLE)
+        self.assertIn("photorealistic", story.DEFAULT_STYLE)
+        self.assertEqual(set(story.STYLE_PRESETS), {"sdxl_real", "sdxl_anime"})
+
+    def test_old_klein_styles_map_to_sdxl(self):
+        # names and saved texts of the removed FLUX.2 [klein] styles
+        self.assertEqual(story.resolve_style("realistic"), story.STYLE_PRESETS["sdxl_real"])
+        self.assertEqual(story.resolve_style("webtoon"), story.STYLE_PRESETS["sdxl_anime"])
+        old = ("Cinematic semi-realistic illustration, realistic proportions and anatomy, muted desaturated "
+               "colors, film grain, dramatic natural lighting, war photography atmosphere")
+        self.assertEqual(story.style_key(old), "sdxl_real")
+        self.assertEqual(story.resolve_style(old), story.STYLE_PRESETS["sdxl_real"])
+        self.assertEqual(story.style_key("Modern Korean action manhwa art, sharp"), "sdxl_anime")
+        self.assertTrue(story.style_key("oil painting").startswith("custom-"))
 
     def test_violence_rule_reaches_llm(self):
         seen = []
@@ -229,7 +241,7 @@ class VisualPromptTests(unittest.TestCase):
         story.rebuild_prompts(data)
         p = data["panels"][0]
         self.assertEqual(p["characters"], ["park", "do_yoon"])
-        self.assertIn("Character 2 (reference image 2): soldier", p["prompt"])
+        self.assertIn("Character 2: soldier", p["prompt"])
         self.assertIn("Character 2 gestures", p["prompt"])
         self.assertNotIn("another person", p["prompt"].lower())
         for w in ("talk", "speak", "bubble"):
@@ -327,11 +339,11 @@ class CliTests(unittest.TestCase):
         self.assertEqual(self.cli("--violence", "direct"), 0)
         data = json.loads(self.out.read_text(encoding="utf-8"))
         self.assertEqual(data["violence"], "direct")
-        self.assertTrue(data["panels"][0]["prompt"].startswith("Cinematic semi-realistic"))
-        story.main([str(self.out), "--rebuild", "--style", "webtoon",
+        self.assertTrue(data["panels"][0]["prompt"].startswith("cinematic film still"))
+        story.main([str(self.out), "--rebuild", "--style", "sdxl_anime",
                     "--characters", str(self.chars), "--locations", str(self.locs)])
         data = json.loads(self.out.read_text(encoding="utf-8"))
-        self.assertTrue(data["panels"][0]["prompt"].startswith("Korean webtoon style"))
+        self.assertTrue(data["panels"][0]["prompt"].startswith("masterpiece"))
 
     def test_unload_default_follows_env(self):
         import os

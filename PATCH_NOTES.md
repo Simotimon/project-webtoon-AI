@@ -2,6 +2,21 @@
 
 All changes are logged here, newest first.
 
+## v0.8.4 — 2026-12-03
+### Removed
+- **FLUX.2 [klein] image engine** (4B and 9B): its look wasn't usable. SDXL draws everything now
+  - its 7 styles are gone (실사풍 일러스트, 웹툰 만화체, 액션 극화, 흑백 잉크, 그래픽 노블, 디지털 페인팅, 실사 영화 스틸)
+  - `webtoon-render --model / --no-offload` are gone (`--steps` now sets SDXL steps, `--offload` is new for small cards)
+### Changed
+- Two styles: **실사 (RealVisXL 5.0, `sdxl_real`) — the new default** and **애니/웹툰 (Animagine XL 4.0, `sdxl_anime`)**. Your own style text is drawn with RealVisXL
+- Old style names and saved episodes keep working: realistic / photo / noir / graphic_novel / painterly → 실사, webtoon / manhwa → 애니/웹툰
+- **Installer step 8** downloads RealVisXL + Animagine + IP-Adapter (~17 GB) instead of klein, and **deletes the old FLUX.2 [klein] weights** from the Hugging Face cache (~16 GB freed). Same thing by hand: `webtoon-render --download`
+- 그림체 비교 compares the two styles (5060 Ti about 5 min)
+- Pictures from the klein engine are never used for SDXL: the very old loose ones (v0.6) move to `_klein` folders, the per-style ones stay where they were. Nothing is deleted
+- The 콘티 description prompt no longer says "(reference image N)"
+- README: models, styles and GPU notes rewritten for SDXL
+- 62 tests (klein tests replaced with SDXL ones; new: old style names, --download)
+
 ## v0.8.3 — 2026-12-03
 ### Fixed — SDXL anime pictures (Animagine XL 4.0) looked wrong
 A 30s soldier came out as a young, girlish figure in a stiff front pose on a flat background. Causes and fixes:

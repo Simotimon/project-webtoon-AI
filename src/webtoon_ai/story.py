@@ -1,7 +1,7 @@
 """[1] Novel text -> panel list (JSON).
 
-Default setup: near-photorealistic anti-war webtoon (--style realistic,
---violence implied). Use --style webtoon for classic cel-shaded webtoon art.
+Default setup: near-photorealistic anti-war webtoon (--style sdxl_real,
+--violence implied). Use --style sdxl_anime for anime / webtoon art.
 
 Feed in raw novel text. A local LLM running on your own PC (Ollama by
 default, or LM Studio / llama.cpp via an OpenAI-compatible endpoint) adapts it
@@ -13,7 +13,7 @@ Consistency is enforced in code, not left to the LLM:
   * characters/locations.json   - one fixed description per place
 Image prompts are composed from those sheets, so a character or a place is
 described the same way in every panel. panel["characters"] is also the order
-of reference images for the image stage (reference image 1, 2, ...).
+of faces for the image stage (face 1 on the left, face 2 to its right, ...).
 
 The output is saved after every chunk. If the run stops (crash, LLM error,
 Ctrl+C), run the same command again and it resumes where it stopped.
@@ -42,45 +42,37 @@ DEFAULT_OLLAMA_URL = "http://localhost:11434"
 DEFAULT_OPENAI_URL = "http://localhost:1234/v1"  # LM Studio
 DEFAULT_CTX = 8192          # Ollama context window (its own default is too small)
 STYLE_PRESETS = {
-    # default: near-photorealistic anti-war webtoon
-    "realistic": ("Cinematic semi-realistic illustration, realistic proportions and anatomy, "
-                  "muted desaturated colors, film grain, dramatic natural lighting, "
-                  "war photography atmosphere"),
-    "webtoon": "Korean webtoon style, clean line art, cel shading, vivid colors",
-    "manhwa": ("Modern Korean action manhwa art, sharp detailed linework, dramatic high-contrast shading, "
-               "cinematic lighting, muted color palette, highly detailed backgrounds"),
-    "noir": ("Black and white ink comic art, heavy black shadows, bold brush linework, screentone shading, "
-             "gritty high-contrast noir mood"),
-    "graphic_novel": ("Western graphic novel art, thick confident ink outlines, flat muted colors, "
-                      "hard-edged shadows, gritty textured print look"),
-    "painterly": ("Digital painting with visible brush strokes, cinematic concept-art look, realistic proportions, "
-                  "soft atmospheric lighting, muted earthy colors"),
-    "photo": ("Photorealistic cinematic film still, shot on 35mm, natural lighting, shallow depth of field, "
-              "subtle film grain, realistic skin and fabric textures"),
-    # SDXL engine: the checkpoint carries the look; these are its short style tags
-    "sdxl_anime": "masterpiece, high score, great score, absurdres, manhwa style, clean lineart, cel shading",
+    # each style is one SDXL checkpoint; the text is its short style tags
     "sdxl_real": "cinematic film still, photorealistic, highly detailed, natural lighting, film grain",
+    "sdxl_anime": "masterpiece, high score, great score, absurdres, manhwa style, clean lineart, cel shading",
 }
-STYLE_ENGINE = {"sdxl_anime": "sdxl", "sdxl_real": "sdxl"}   # everything else: FLUX.2 [klein]
 STYLE_LABELS = {
-    "realistic": "실사풍 일러스트", "webtoon": "웹툰 만화체", "manhwa": "액션 극화",
-    "noir": "흑백 잉크 (느와르)", "graphic_novel": "그래픽 노블", "painterly": "디지털 페인팅",
-    "photo": "실사 영화 스틸",
-    "sdxl_anime": "SDXL 애니/웹툰 (Animagine XL 4.0)", "sdxl_real": "SDXL 실사 (RealVisXL 5.0)",
+    "sdxl_real": "실사 (RealVisXL 5.0)",
+    "sdxl_anime": "애니/웹툰 (Animagine XL 4.0)",
 }
-
-
-def style_engine(key: str) -> str:
-    return STYLE_ENGINE.get(key, "klein")
-DEFAULT_STYLE = STYLE_PRESETS["realistic"]
-# Two-GPU setup (Gemma on the 5060 Ti, FLUX.2 on the 5080): set this
+# Styles of the removed FLUX.2 [klein] engine (v0.8.3 and earlier) -> the
+# closest SDXL style, so old episodes and commands keep working.
+LEGACY_STYLES = {
+    "realistic": "sdxl_real", "photo": "sdxl_real", "noir": "sdxl_real", "graphic_novel": "sdxl_real",
+    "painterly": "sdxl_real", "webtoon": "sdxl_anime", "manhwa": "sdxl_anime",
+    "real": "sdxl_real", "anime": "sdxl_anime",
+}
+_LEGACY_TEXT = {      # how episodes saved those styles
+    "Cinematic semi-realistic illustration": "sdxl_real", "Korean webtoon style": "sdxl_anime",
+    "Modern Korean action manhwa art": "sdxl_anime", "Black and white ink comic art": "sdxl_real",
+    "Western graphic novel art": "sdxl_real", "Digital painting with visible brush strokes": "sdxl_real",
+    "Photorealistic cinematic film still": "sdxl_real",
+}
+DEFAULT_STYLE_KEY = "sdxl_real"
+DEFAULT_STYLE = STYLE_PRESETS[DEFAULT_STYLE_KEY]
+# Two-GPU setup (Gemma and the image model on different cards): set this
 # environment variable to 1 once, and the LLM stays loaded after a run.
 SEPARATE_GPUS_ENV = "WEBTOON_SEPARATE_GPUS"
 VIOLENCE_MODES = ["implied", "direct"]
 DEFAULT_VIOLENCE = "implied"
 CHUNK_CHARS = 2500          # novel characters per LLM call
 MAX_LINES_PER_PANEL = 2
-MAX_REFS = 4               # reference images per panel (FLUX.2 [klein])
+MAX_REFS = 4               # faces per panel (one IP-Adapter face strip each)
 
 SHOT_TYPES = ["extreme close-up", "close-up", "medium", "full body", "wide", "establishing"]
 _SHOT_KEYS = {re.sub(r"[\s_-]", "", s): s for s in SHOT_TYPES}
@@ -492,9 +484,24 @@ def panel_system(violence: str = DEFAULT_VIOLENCE) -> str:
     return PANEL_SYSTEM.replace("VIOLENCE_RULE", VIOLENCE_RULES.get(violence, VIOLENCE_RULES[DEFAULT_VIOLENCE]))
 
 
+def _legacy_key(style: str) -> str | None:
+    s = (style or "").strip()
+    if s.lower() in LEGACY_STYLES:
+        return LEGACY_STYLES[s.lower()]
+    for start, key in _LEGACY_TEXT.items():
+        if s.startswith(start):
+            return key
+    return None
+
+
 def resolve_style(style: str) -> str:
-    """A preset name (realistic / webtoon) or a custom style sentence."""
-    return STYLE_PRESETS.get(style.strip().lower(), style)
+    """A preset name (sdxl_real / sdxl_anime, or an old name like realistic)
+    or your own style tags."""
+    s = (style or "").strip()
+    if s.lower() in STYLE_PRESETS:
+        return STYLE_PRESETS[s.lower()]
+    legacy = _legacy_key(s)
+    return STYLE_PRESETS[legacy] if legacy else style
 
 
 def style_key(style: str) -> str:
@@ -505,6 +512,9 @@ def style_key(style: str) -> str:
     for k, v in STYLE_PRESETS.items():
         if s == v:
             return k
+    legacy = _legacy_key(s)
+    if legacy:
+        return legacy
     import zlib
     return f"custom-{zlib.crc32(s.encode('utf-8')) & 0xFFFFFF:06x}"
 
@@ -660,15 +670,15 @@ def is_violent(panel: dict) -> bool:
 
 def build_prompt(panel: dict, characters: dict[str, dict], locations: dict[str, dict],
                  style: str = DEFAULT_STYLE, violence: str | None = None) -> str:
-    """Natural-language prompt (FLUX.2 follows sentences better than tag lists).
-    Character N matches reference image N in panel['characters'] order."""
+    """Readable natural-language description of the panel: shown in the 콘티
+    and the starting point for a manual prompt_override. (The SDXL drawing
+    prompt itself is built from the same data in render.sdxl_prompt_parts.)"""
     shot = panel.get("shot") or "medium"
     parts = [style.rstrip(". ") + ".", f"{_article(shot)} {shot} shot."]
     refs = [characters[c] for c in panel.get("characters", []) if c in characters]
     for i, c in enumerate(refs, 1):
         look = c.get("appearance") or "a person"
-        tag = f" (reference image {i})" if i <= MAX_REFS else ""   # the image model takes 4 refs
-        parts.append(f"Character {i}{tag}: {look.rstrip('. ')}.")
+        parts.append(f"Character {i}: {look.rstrip('. ')}.")
     others = [c for cid, c in characters.items() if cid not in panel.get("characters", [])]
     action = visual_text(panel.get("action", ""), refs, others)
     if action:
@@ -942,8 +952,9 @@ def main(argv=None) -> int:
                     help=f"default: {DEFAULT_OLLAMA_URL} (ollama) / {DEFAULT_OPENAI_URL} (openai)")
     ap.add_argument("--ctx", type=int, default=DEFAULT_CTX, help="Ollama context size")
     ap.add_argument("--chunk-chars", type=int, default=CHUNK_CHARS)
-    ap.add_argument("--style", default="realistic",
-                    help="preset (realistic, webtoon) or your own style sentence; default: realistic")
+    ap.add_argument("--style", default=DEFAULT_STYLE_KEY,
+                    help="preset (" + ", ".join(STYLE_PRESETS) + ") or your own style tags; default: "
+                         + DEFAULT_STYLE_KEY)
     ap.add_argument("--violence", choices=VIOLENCE_MODES, default=DEFAULT_VIOLENCE,
                     help="implied: show horror through aftermath/symbols (default); direct: realistic on-panel")
     ap.add_argument("--fresh", action="store_true", help="overwrite an existing output instead of resuming")

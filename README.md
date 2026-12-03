@@ -8,11 +8,11 @@ A local AI pipeline that turns **novel text** into a near-photorealistic, vertic
 
 ## Look & tone
 
-- **Default style:** cinematic semi-realistic illustration — realistic anatomy, muted desaturated colors, film grain, war-photography atmosphere (`--style realistic`). Classic cel-shaded webtoon art is still available (`--style webtoon`), or pass your own style sentence.
+- **Default style:** photorealistic cinematic film still (`--style sdxl_real`, RealVisXL 5.0). Anime / webtoon art is the other style (`--style sdxl_anime`, Animagine XL 4.0), or pass your own style tags.
 - **Anti-war storyboarding rules** for the LLM: period-accurate uniforms, gear, vehicles and environments; show the human cost (fear, grief, exhaustion); never make violence look heroic or glamorous; no characters modeled on real, identifiable people.
 - **Violence mode:**
-  - `--violence implied` (default) — horror shown through aftermath and symbols (an empty boot, a bloodstained letter, a trembling hand). Strongest emotionally, and what FLUX.2 draws best.
-  - `--violence direct` — wounds and casualties on-panel, realistic but never gratuitous. Graphic detail may need a LoRA, since base FLUX.2 tends to soften it.
+  - `--violence implied` (default) — horror shown through aftermath and symbols (an empty boot, a bloodstained letter, a trembling hand). Strongest emotionally; gore is also blocked in the negative prompt.
+  - `--violence direct` — wounds and casualties on-panel, realistic but never gratuitous. Graphic detail may need a LoRA.
 
 ## How it works
 
@@ -36,11 +36,11 @@ novel.txt
    │                    → review / edit here          [GPU: 5060 Ti]
    ▼
 [2] Character Sheets    one portrait per character        ✅ render.py
-   │                    → characters/refs/<id>.png        [GPU: 5080]
+   │                    → characters/refs/<style>/<id>.png [GPU: 5080]
    ▼
-[3] Panel Generation    FLUX.2 [klein] + up to 4 portraits ✅ render.py
-   │                    as reference images per panel
-   │                    → outputs/<ep>/images/0001.png    [GPU: 5080]
+[3] Panel Generation    SDXL + IP-Adapter: up to 4 faces    ✅ render.py
+   │                    per panel, one left-to-right strip each
+   │                    → outputs/<ep>/images/<style>/0001.png [GPU: 5080]
    ▼
 [4] Lettering           speech bubbles + text (Pillow, code-only)
    │
@@ -56,18 +56,18 @@ outputs/episode_01.png
 | Stage | Model | Why |
 |---|---|---|
 | Story → Panels | **Gemma 3 12B** (Google, via Ollama `gemma3:12b`) | Good Korean, stays in the input language, reliable JSON, fits 16 GB comfortably |
-| Character sheets | **FLUX.2 [klein] 4B** | Same model as panels → one style across portraits and panels |
-| Panel generation | **FLUX.2 [klein] 4B** (`black-forest-labs/FLUX.2-klein-4B`, bf16 + model CPU offload) | Multi-reference input (up to 4 portraits per panel) keeps characters consistent; fits a 16 GB card (~13 GB); 4 steps per image; **Apache 2.0** |
-| Option | FLUX.2 [klein] 9B (`--model klein-9b`) | Higher quality, non-commercial license, tight on 16 GB |
+| Images: 실사 (default) | **RealVisXL V5.0** (`SG161222/RealVisXL_V5.0`, SDXL, fp16) | Photoreal SDXL checkpoint, ~10 GB VRAM, 28 steps; **CreativeML Open RAIL++-M** (images may be sold) |
+| Images: 애니/웹툰 | **Animagine XL 4.0** (`cagliostrolab/animagine-xl-4.0`, SDXL, fp16) | Anime / manhwa line art, prompted with Danbooru tags; **CreativeML Open RAIL++-M** |
+| Faces | **IP-Adapter Plus Face** (`h94/IP-Adapter`, SDXL ViT-H) | Each character's portrait is used as their face in every panel; **Apache 2.0** |
 | Lettering | none (Pillow) | Diffusion models are unreliable at Korean text, so bubbles and text are drawn in code |
 
 Optional: train a per-character **LoRA** (e.g. with ai-toolkit) once a main character is locked in, for the strongest consistency over many episodes.
 
-> GPUs: Gemma 3 runs on the 5060 Ti and FLUX.2 on the 5080, so both stay loaded and can run at the same time. On a single 16 GB GPU they don't fit together — the LLM is unloaded before image generation instead. See *Two-GPU setup*.
+> GPUs: Gemma 3 and the image model can each have their own card (pick the drawing GPU in the app), so both stay loaded. On one 16 GB GPU the LLM is unloaded before drawing. See *Two-GPU setup*.
 >
-> Why not FLUX.2 [dev]? It is a 32B model: even 4-bit it needs ~24 GB, and the official consumer setup sends prompts to a *remote* text encoder — not allowed in this local-only project. [klein] 4B runs fully on the 5080.
+> FLUX.2 [klein] 4B was the image model up to v0.8.3. It was removed in v0.8.4 (the look was not good enough); the installer deletes its weights. Old style names (`realistic`, `webtoon`, …) still work and map to `sdxl_real` / `sdxl_anime`.
 >
-> License: FLUX.2 [klein] 4B is **Apache 2.0** (commercial use OK). Gemma 3 allows commercial use under the Gemma Terms of Use.
+> License: both SDXL checkpoints are CreativeML Open RAIL++-M and IP-Adapter is Apache 2.0 — commercial use of the images is allowed. Gemma 3 allows commercial use under the Gemma Terms of Use.
 
 ## Planned layout
 
@@ -79,7 +79,7 @@ project-webtoon-AI/
 │   ├── ollama_ctl.py   # start/stop Ollama on the LLM GPU, model download
 │   ├── story.py        # [1] novel → panel JSON
 │   ├── storyboard.py   # panels.json → storyboard.html preview
-│   ├── render.py       # [2] character portraits + [3] panel images (FLUX.2 [klein])
+│   ├── render.py       # [2] character portraits + [3] panel images (SDXL)
 │   ├── lettering.py    # [4] speech bubbles / text   (planned)
 │   └── stitch.py       # [5] vertical strip export   (planned)
 ├── characters/         # series sheets + reference images
@@ -134,7 +134,7 @@ pip install -e .
 
 ### Two-GPU setup (5060 Ti + 5080)
 
-Gemma (stage 1) runs on the **5060 Ti**, FLUX.2 (stages 2–3) on the **5080**.
+Gemma (stage 1) runs on the **5060 Ti**, SDXL (stages 2–3) on the card picked in **그림 GPU**.
 
 ```powershell
 # once: tell webtoon-story the LLM has its own GPU (keeps Gemma loaded between runs)
@@ -147,7 +147,7 @@ setx WEBTOON_SEPARATE_GPUS 1
 - If Windows says the script is "not digitally signed" (downloaded zip): run `Get-ChildItem -Recurse | Unblock-File` once in the project folder.
 - If Windows blocks the script: `powershell -ExecutionPolicy Bypass -File .\scripts\start-ollama-5060ti.ps1`
 - The script finds the 5060 Ti by name, closes the Ollama tray app, and starts `ollama serve` with `CUDA_VISIBLE_DEVICES` set to that card's UUID — for that window only.
-- **Don't** set `CUDA_VISIBLE_DEVICES` system-wide: Python/FLUX.2 would read it too and lose the 5080.
+- **Don't** set `CUDA_VISIBLE_DEVICES` system-wide: Python would read it too and lose the other card.
 - Check it worked: while a run is going, `nvidia-smi` should show `ollama` on the 5060 Ti only.
 - Drawing GPU: pick it in the app's **그림 GPU** box or run `webtoon-gpu --image-gpu 5060` (or `5080`). If it is the same card as the LLM, Gemma is unloaded before drawing.
 - Note: anything else using Ollama on the 5060 Ti at the same time shares its 16 GB.
@@ -165,8 +165,8 @@ webtoon-story novel.txt -o outputs/ep01/panels.json
 - An existing finished `panels.json` is never overwritten by accident. Use `--fresh` to regenerate it.
 - After editing panels or sheets, rebuild prompts:
   `webtoon-story outputs/ep01/panels.json --rebuild`
-- Two-GPU setup: Gemma stays loaded on the 5060 Ti. Single GPU: it is unloaded when the run ends so FLUX.2 gets the VRAM (`--keep-loaded` / `--unload` to override).
-- Look: `--style realistic|webtoon|"your own style"`, `--violence implied|direct` (see *Look & tone*). Switch the style of an existing episode with `--rebuild --style webtoon`.
+- Two-GPU setup: Gemma stays loaded on the 5060 Ti. Single GPU: it is unloaded when the run ends so SDXL gets the VRAM (`--keep-loaded` / `--unload` to override).
+- Look: `--style sdxl_real|sdxl_anime|"your own style tags"`, `--violence implied|direct` (see *Look & tone*). Switch the style of an existing episode with `--rebuild --style sdxl_anime`.
 - Options: `--model`, `--ctx` (context size, default 8192), `--chunk-chars` (default 2500),
   `--backend openai --base-url http://localhost:1234/v1` for LM Studio.
 
@@ -183,7 +183,7 @@ Panel format:
   "emotion": "shocked",
   "narration": "",
   "dialogue": [{"speaker": "minsu", "text": "뭐라고?"}],
-  "prompt": "Cinematic semi-realistic illustration, ... A close-up shot. Character 1 (reference image 1): 20-year-old man, short black hair, school uniform. Turns around quickly. Expression and mood: shocked. Setting: school rooftop, rusty railings and a water tank; dusk, light rain. Clean artwork without any lettering or speech bubbles.",
+  "prompt": "cinematic film still, photorealistic, ... A close-up shot. Character 1: 20-year-old man, short black hair, school uniform. Turns around quickly. Expression and mood: shocked. Setting: school rooftop, rusty railings and a water tank; dusk, light rain. Clean artwork without any lettering or speech bubbles.",
   "prompt_override": null
 }
 ```
@@ -198,31 +198,26 @@ webtoon-render outputs/ep01/panels.json --panels 3,7-9 --redo   # new variations
 webtoon-render outputs/ep01/panels.json --characters-only
 ```
 
-- First run makes one portrait per character in `characters/refs/`. Don't like one? Delete it — or put your own picture there with the same name (`<id>.png/.jpg`) — and draw again.
-- Each panel gets its characters' portraits as reference images (first 4), so faces and outfits stay the same.
-- Images go to `outputs/<ep>/images/0001.png …`; already-drawn panels are skipped, so Stop / Start continues. Seeds are kept in `images/seeds.json`; `--redo` makes a new variation.
-- Runs on the 5080 (from `webtoon-config.json`); on a single GPU the LLM is unloaded first.
+- First run makes one portrait per character and style in `characters/refs/<style>/`. Portraits are redrawn by themselves when the character's appearance changes; **인물 얼굴 새로** (`--redo-characters`) draws new ones anyway. Your own picture in `characters/refs/custom/<id>.png` is used instead and never replaced.
+- Each panel uses its characters' portraits as faces (first 4, one left-to-right strip each), so faces stay the same.
+- Images go to `outputs/<ep>/images/<style>/0001.png …`; already-drawn panels are skipped, so Stop / Start continues. Seeds are kept in `seeds.json`; `--redo` makes a new variation.
+- Drawn at SDXL's own sizes (1152×896 medium, 1216×832 wide, 1344×768 establishing, 832×1216 full body, 1536×640 extreme close-up).
+- Runs on the GPU picked in **그림 GPU** (`webtoon-config.json`); if that card also runs the LLM, Gemma is unloaded first.
+- `webtoon-render --download` fetches both checkpoints + IP-Adapter (~17 GB) and deletes the old FLUX.2 [klein] weights (the installer runs it).
 - The storyboard shows the drawn images and portraits.
 
 ### Art styles
 
-| key | 앱 이름 | look |
-|---|---|---|
-| `realistic` | 실사풍 일러스트 | cinematic semi-realistic, muted colors, film grain |
-| `webtoon` | 웹툰 만화체 | clean line art, cel shading, vivid colors |
-| `manhwa` | 액션 극화 | sharp detailed linework, dramatic contrast, detailed backgrounds |
-| `noir` | 흑백 잉크 (느와르) | black & white ink, heavy shadows, screentone |
-| `graphic_novel` | 그래픽 노블 | thick ink outlines, flat muted colors |
-| `painterly` | 디지털 페인팅 | visible brush strokes, concept-art look |
-| `photo` | 실사 영화 스틸 | photorealistic 35 mm film still |
-| `sdxl_anime` | SDXL 애니/웹툰 | **SDXL engine**: Animagine XL 4.0 checkpoint (anime / manhwa line art) |
-| `sdxl_real` | SDXL 실사 | **SDXL engine**: RealVisXL 5.0 checkpoint (photoreal) |
+| key | 앱 이름 | model | prompting |
+|---|---|---|---|
+| `sdxl_real` (default) | 실사 | RealVisXL V5.0 | short descriptive phrases; negatives keep it from looking like a cartoon or CGI |
+| `sdxl_anime` | 애니/웹툰 | Animagine XL 4.0 | Danbooru tags: `1boy, male focus, mature male, cowboy shot, …` first, quality tags last; a gender guard in the negatives |
 
-**SDXL engine** (`sdxl_*` styles): the checkpoint sets the look, so these draw quite differently from FLUX.2 [klein]. Character faces come from **IP-Adapter Plus Face** (h94/IP-Adapter, Apache 2.0): one face per character, each placed in its own left-to-right strip of the panel. Prompts are compacted to SDXL's 75-token limit (names removed, lowest-priority details dropped first) and a negative prompt blocks text and speech bubbles. First use downloads the checkpoint (~7 GB) + IP-Adapter (~3.5 GB). Both checkpoints are CreativeML Open RAIL++-M (commercial use of images allowed). Face consistency is weaker than [klein]'s multi-reference — compare them with **그림체 비교**.
+Your own style text (`--style "oil painting, thick brush strokes"`) is drawn with RealVisXL. Prompts are compacted to SDXL's 75-token limit (names removed, lowest-priority details dropped first) and the negative prompt blocks text and speech bubbles.
 
-- **그림체 비교** (app) / `webtoon-render panels.json --style-test [3,22,58]` draws the same panels (3 picked automatically if none given) in every style with the same seeds and opens `style-test.html` side by side. `--styles noir,photo` limits it.
-- Pick one in the app's **그림체** box and press 그림 그리기 (CLI: `--style noir --set-style`): it becomes the episode's style.
-- Each style keeps its own portraits (`characters/refs/<style>/`) and panels (`outputs/<ep>/images/<style>/`), so switching back and forth never mixes looks or loses images. Your own character pictures go in `characters/refs/custom/` and are used for every style.
+- **그림체 비교** (app) / `webtoon-render panels.json --style-test [3,22,58]` draws the same panels (3 picked automatically if none given) in both styles with the same seeds and opens `style-test.html` side by side.
+- Pick one in the app's **그림체** box and press 그림 그리기 (CLI: `--style sdxl_anime --set-style`): it becomes the episode's style.
+- Each style keeps its own portraits (`characters/refs/<style>/`) and panels (`outputs/<ep>/images/<style>/`), so switching back and forth never mixes looks or loses images. Pictures from the old FLUX.2 [klein] engine stay in their old folders and are not used.
 
 ### Storyboard preview
 
@@ -245,6 +240,6 @@ Every change is logged in [PATCH_NOTES.md](PATCH_NOTES.md).
 ## Requirements (target)
 
 - Windows 11, NVIDIA RTX 5060 Ti 16 GB (LLM) + RTX 5080 16 GB (images), CUDA 12.8+
-  - single-GPU fallback: any 16 GB RTX card (FLUX.2 noticeably slower on a 5060 Ti)
+  - single-GPU fallback: any 12–16 GB RTX card
 - Python 3.13
 - PyTorch (CUDA build), diffusers, transformers, accelerate, Pillow

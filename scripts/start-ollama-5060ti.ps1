@@ -1,12 +1,12 @@
 # Starts the Ollama server pinned to one GPU (default: the RTX 5060 Ti),
-# so Gemma runs there and the RTX 5080 stays free for FLUX.2.
+# so Gemma runs there and the RTX 5080 stays free for the image model.
 #
 # Usage (PowerShell, from the project folder):
 #   .\scripts\start-ollama-5060ti.ps1
 #   .\scripts\start-ollama-5060ti.ps1 -GpuName "5080"   # pin to another card
 #
 # Keep this window open while you work. The GPU choice applies only to this
-# Ollama server process - it never affects Python / FLUX.2.
+# Ollama server process - it never affects Python / the image model.
 
 param(
     [string]$GpuName = "5060 Ti"
@@ -58,7 +58,7 @@ if ($running) {
 }
 
 # Set only for this window's process tree - NOT system-wide,
-# because Python would read it too and hide the 5080 from FLUX.2.
+# because Python would read it too and hide the 5080 from the image model.
 $env:CUDA_VISIBLE_DEVICES = $uuid
 
 Write-Host ""
