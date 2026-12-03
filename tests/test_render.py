@@ -342,6 +342,51 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(got[:2], ["cagliostrolab/animagine-xl-4.0", "SG161222/RealVisXL_V5.0"])
         self.assertIn("h94/IP-Adapter/models/image_encoder/model.safetensors", got)
 
+    def test_trial_styles_illustrious_noobai_anima(self):
+        data = json.loads(self.panels.read_text(encoding="utf-8"))
+        data["panels"][0]["shot"] = "establishing"
+        data["style"] = story.resolve_style("sdxl_illustrious")
+        chars, panels = render.plan(data, self.ep, self.root)
+        self.assertTrue(all(j["model"] == "sdxl_illustrious" for j in chars + panels))
+        text = render.fit_prompt(panels[1]["prompt"], lambda s: len(s.split()), 500)
+        self.assertTrue(text.startswith("masterpiece, best quality, amazing quality"))   # quality tags first
+        self.assertIn("2boys, male focus, cowboy shot", text)
+        self.assertNotIn("mature male", text)                                         # 19 and 26 years old
+        self.assertTrue(chars[0]["prompt"].startswith("masterpiece"))
+        self.assertEqual((panels[0]["width"], panels[0]["height"]), (1216, 832))      # no very wide frames
+        self.assertEqual(panels[1]["refs"], ["junho", "sgt"])                          # faces still used
+        self.assertIn("very displeasing", panels[1]["negative"])
+
+        data["style"] = story.resolve_style("sdxl_noobai")
+        chars, panels = render.plan(data, self.ep, self.root)
+        self.assertIn("furry", panels[1]["negative"])
+        self.assertTrue(render.model_info("sdxl_noobai")["noncommercial"])
+        self.assertEqual((panels[0]["width"], panels[0]["height"]), render.SDXL_SIZE["establishing"])
+
+        data["style"] = story.resolve_style("anima")
+        chars, panels = render.plan(data, self.ep, self.root)
+        self.assertTrue(all(j["model"] == "anima" for j in chars + panels))
+        self.assertIsInstance(panels[1]["prompt"], str)                                # no 75-token cut
+        self.assertTrue(panels[1]["prompt"].startswith("masterpiece, best quality, score_7"))
+        self.assertIn("on the right", panels[1]["prompt"])
+        self.assertEqual(panels[1]["refs"], [])                                        # no face adapter
+        self.assertIn("score_1", panels[1]["negative"])
+        self.assertTrue(str(panels[1]["out"]).endswith("images/anima/0002.png"))
+
+        multi = render.MultiRenderer()
+        self.assertIsInstance(multi.for_model("anima"), render.AnimaRenderer)
+        self.assertIsInstance(multi.for_model("sdxl_noobai"), render.SDXLRenderer)
+        fake = FakeRenderer()
+        render.run(self.panels, fake, self.root, style="anima", log=lambda *a: None)
+        self.assertTrue(all(c["refs"] == 0 for c in fake.calls))
+
+    def test_pick_single_checkpoint(self):
+        files = [("README.md", 1), ("Illustrious-XL-v2.0.safetensors", 6_900_000_000),
+                 ("Illustrious-XL-v2.0-GUIDED.safetensors", 6_900_000_001), ("vae/x.safetensors", 9e9),
+                 ("small-lora.safetensors", 10)]
+        self.assertEqual(render.pick_checkpoint(files), "Illustrious-XL-v2.0.safetensors")
+        self.assertIsNone(render.pick_checkpoint([("README.md", 1)]))
+
     def test_render_command(self):
         cmd = app.build_render_command("ep01")
         self.assertEqual(cmd[1:4], ["-u", "-m", "webtoon_ai.render"])

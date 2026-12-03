@@ -49,7 +49,31 @@ SDXL_MODELS = {
                   "tags": False, "ip_scale": 0.6,
                   "negative": "cartoon, anime, illustration, painting, cgi, plastic skin",
                   "license": "CreativeML Open RAIL++-M (commercial OK)"},
+    # trial styles (v0.10.0). quality_first: these were trained with quality tags at the front.
+    # single_file: the repo ships one .safetensors checkpoint, not diffusers folders.
+    "sdxl_illustrious": {"repo": "OnomaAIResearch/Illustrious-XL-v2.0", "single_file": True,
+                         "scheduler": "euler_a", "steps": 28, "cfg": 5.5, "tags": True, "quality_first": True,
+                         "ip_scale": 0.5,
+                         "negative": "worst quality, low quality, lowres, bad quality, displeasing, very displeasing, "
+                                     "username, watermark",
+                         # very wide frames are its weak spot: keep them to 1216x832
+                         "sizes": {"establishing": (1216, 832), "extreme close-up": (1216, 832)},
+                         "license": "CreativeML Open RAIL-M (commercial OK)"},
+    "sdxl_noobai": {"repo": "Laxhar/noobai-XL-1.1", "scheduler": "euler_a", "steps": 28, "cfg": 5.5,
+                    "tags": True, "quality_first": True, "ip_scale": 0.5, "noncommercial": True,
+                    "negative": "nsfw, worst quality, old, early, low quality, lowres, signature, username, logo, "
+                                "bad hands, mutated hands, mammal, anthro, furry, ambiguous form, feral, semi-anthro",
+                    "license": "Fair AI Public License 1.0-SD + NoobAI terms: NON-COMMERCIAL (do not sell its images)"},
 }
+# Anima (CircleStone Labs + Comfy Org): 2B, its own diffusers pipeline. No face
+# adapter exists for it, so characters are kept by their written look only.
+ANIMA = {"repo": "circlestone-labs/Anima-Base-v1.0-Diffusers", "steps": 30, "cfg": 4.5, "tags": True,
+         "quality_first": True,
+         "negative": "worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, "
+                     "chromatic aberration",
+         "license": "CircleStone Labs Non-Commercial v1.2: images may be used commercially, but using the model "
+                    "itself for revenue-generating work needs their commercial license"}
+ALL_MODELS = {**SDXL_MODELS, "anima": ANIMA}
 # SDXL was trained on these ~1 MP sizes; other sizes look worse
 SDXL_SIZE = {
     "establishing": (1344, 768), "wide": (1216, 832), "medium": (1152, 896),
@@ -64,8 +88,21 @@ SDXL_TOKENS = 75
 
 
 def checkpoint_for(key: str) -> str:
-    """Which checkpoint draws a style: its own, or RealVisXL for your own style tags."""
-    return key if key in SDXL_MODELS else DEFAULT_STYLE_KEY
+    """Which model draws a style: its own, or the default one for your own style tags."""
+    return key if key in ALL_MODELS else DEFAULT_STYLE_KEY
+
+
+def model_info(model: str) -> dict:
+    return ALL_MODELS[model]
+
+
+def engine_of(model: str) -> str:
+    return "anima" if model == "anima" else "sdxl"
+
+
+def shot_size(model: str, shot: str) -> tuple[int, int]:
+    sizes = {**SDXL_SIZE, **ALL_MODELS.get(model, {}).get("sizes", {})}
+    return sizes.get(shot, sizes["medium"])
 
 
 
@@ -95,7 +132,7 @@ def _gender(appearance: str) -> str:
 
 
 def _mature(appearance: str) -> bool:
-    return bool(re.search(r"\b([3-9]0s|late 20s|middle[- ]aged|old|elderly|veteran|grizzled|"
+    return bool(re.search(r"\b([3-9]0s|late 20s|middle[- ]aged|(?<!year-)old|elderly|veteran|grizzled|"
                           r"(?:3[0-9]|[4-9][0-9])(?:-year-old)?)\b", (appearance or "").lower()))
 
 
@@ -138,16 +175,19 @@ _SHOT_TAGS = {"establishing": "very wide shot, scenery", "wide": "wide shot", "m
 
 
 def sdxl_prompt_parts(panel: dict, by_id: dict, locations: dict, tags: str,
-                      violence: str | None = None, tag_style: bool = False) -> list[tuple[str, int]]:
+                      violence: str | None = None, tag_style: bool = False,
+                      quality_first: bool = False) -> list[tuple[str, int]]:
     """Short prompt pieces for SDXL's 75-token limit, with priorities
     (higher = keep longer). Names never appear; nothing is said aloud.
-    tag_style: subject tags first and quality tags last (anime checkpoints)."""
+    tag_style: Danbooru subject tags (anime checkpoints); quality tags go last,
+    or first with quality_first (Illustrious, NoobAI, Anima)."""
     chars = [by_id[c] for c in panel.get("characters", []) if c in by_id][:MAX_REFS]
     others = [c for cid, c in by_id.items() if cid not in panel.get("characters", [])]
     n = len(chars)
     shot = panel.get("shot", "medium")
     if tag_style:
-        parts = [(subject_tags(chars), 99), (_SHOT_TAGS.get(shot, "cowboy shot"), 90)]
+        parts = ([(tags, 100)] if quality_first else []) + [(subject_tags(chars), 99),
+                                                           (_SHOT_TAGS.get(shot, "cowboy shot"), 90)]
     else:
         parts = [(tags, 100), ({0: "no humans", 1: "solo"}.get(n, f"{n} people"), 95), (f"{shot} shot", 90)]
     action = visual_text(panel.get("action", ""), chars, others)
@@ -175,7 +215,8 @@ def sdxl_prompt_parts(panel: dict, by_id: dict, locations: dict, tags: str,
     if tag_style:
         if shot not in ("close-up", "extreme close-up"):
             parts.append(("detailed background, dynamic angle", 65))
-        parts.append((tags, 100))                       # quality tags go last for these models
+        if not quality_first:
+            parts.append((tags, 100))                   # Animagine: quality tags go last
     return parts
 
 
@@ -183,7 +224,7 @@ def sdxl_negative(violence: str | None, model: str | None = None, chars: list[di
     """implied: keep gore out of the picture entirely; plus the checkpoint's own
     negatives and a gender guard."""
     neg = SDXL_NEGATIVE + (", blood, gore, open wounds, corpse" if violence != "direct" else "")
-    extra = [SDXL_MODELS.get(model, {}).get("negative", ""), gender_negative(chars or [])]
+    extra = [ALL_MODELS.get(model, {}).get("negative", ""), gender_negative(chars or [])]
     return ", ".join([neg] + [e for e in extra if e])
 
 
@@ -318,14 +359,18 @@ def plan(data: dict, ep_dir: Path, root: Path, selection: set[int] | None = None
             if cid in by_id and cid not in used:
                 used.append(cid)
     model = checkpoint_for(key)
+    info = model_info(model)
+    anima = engine_of(model) == "anima"
     style = data.get("style", "").rstrip(". ")
-    tag_style = SDXL_MODELS[model].get("tags", False)
+    tag_style = info.get("tags", False)
+    quality_first = info.get("quality_first", False)
 
     def char_prompt(cid):
         look = (by_id[cid].get("appearance") or "a person").rstrip(". ")
         if tag_style:
-            return (f"{subject_tags([by_id[cid]])}, upper body, looking at viewer, three-quarter view, "
-                    f"simple background, grey background, {look}, {style}")
+            body = (f"{subject_tags([by_id[cid]])}, upper body, looking at viewer, three-quarter view, "
+                    f"simple background, grey background, {look}")
+            return f"{style}, {body}" if quality_first else f"{body}, {style}"
         return (f"{style}, solo, upper body portrait, looking at viewer, three-quarter view, "
                 f"neutral expression, plain light grey background, {look}")
 
@@ -366,24 +411,48 @@ def plan(data: dict, ep_dir: Path, root: Path, selection: set[int] | None = None
             prompt = final_prompt(p)
         else:
             prompt = sdxl_prompt_parts(p, by_id, data.get("locations", {}), style, data.get("violence"),
-                                       tag_style)
-        w, h = SDXL_SIZE.get(p.get("shot", "medium"), SDXL_SIZE["medium"])
+                                       tag_style, quality_first)
+            if anima:                                   # no 75-token limit: keep every piece
+                prompt = ", ".join(s for s, _ in prompt if s)
+        w, h = shot_size(model, p.get("shot", "medium"))
         panel_jobs.append({"id": p["id"], "prompt": prompt, "model": model, "out": out, "seed": seed,
                            "negative": sdxl_negative(data.get("violence"), model,
                                                      [by_id[c] for c in p.get("characters", []) if c in by_id]),
                            "width": w, "height": h,
-                           "refs": [cid for cid in p.get("characters", [])[:MAX_REFS] if cid in by_id]})
+                           # Anima has no face adapter: its pictures don't use the portraits
+                           "refs": [] if anima else [cid for cid in p.get("characters", [])[:MAX_REFS]
+                                                     if cid in by_id]})
     return char_jobs, panel_jobs
 
 
 # ------------------------------------------------------------------ drawing
+
+_SKIP_FILES = ("guided", "fp8", "nf4", "int8", "lora", "vae", "pruned", "ema")
+
+
+def pick_checkpoint(files: list[tuple[str, int]]) -> str | None:
+    """The main .safetensors of a one-file repo: top level, not a variant, the largest."""
+    cands = [(n, s or 0) for n, s in files
+             if n.endswith(".safetensors") and "/" not in n and not any(k in n.lower() for k in _SKIP_FILES)]
+    return max(cands, key=lambda x: x[1])[0] if cands else None
+
+
+def single_file_checkpoint(repo: str) -> str:
+    """Download (once) and return the path of a repo's single checkpoint file."""
+    from huggingface_hub import HfApi, hf_hub_download
+    info = HfApi().model_info(repo, files_metadata=True)
+    name = pick_checkpoint([(s.rfilename, getattr(s, "size", 0)) for s in info.siblings])
+    if not name:
+        raise OSError(f"no checkpoint .safetensors found in {repo}")
+    return hf_hub_download(repo, name)
+
 
 class SDXLRenderer:
     """SDXL checkpoint + IP-Adapter Plus Face (one face per character,
     each placed in its own vertical strip of the picture)."""
 
     def __init__(self, key: str, offload: bool = False, log: Callable[[str], None] = print):
-        self.cfg = SDXL_MODELS[key]
+        self.cfg = dict(SDXL_MODELS[key])
         self.key, self.offload, self.log, self.pipe = key, offload, log, None
 
     def load(self):
@@ -398,11 +467,18 @@ class SDXLRenderer:
         self.log(f"loading {repo} + IP-Adapter on {torch.cuda.get_device_name(0)} "
                  f"(first time downloads ~10 GB) ...")
         t = time.time()
-        try:
-            pipe = StableDiffusionXLPipeline.from_pretrained(repo, torch_dtype=torch.float16, variant="fp16",
-                                                             use_safetensors=True)
-        except (OSError, ValueError):
-            pipe = StableDiffusionXLPipeline.from_pretrained(repo, torch_dtype=torch.float16, use_safetensors=True)
+        pipe = None
+        if not self.cfg.get("single_file"):
+            for kw in ({"variant": "fp16"}, {}):
+                try:
+                    pipe = StableDiffusionXLPipeline.from_pretrained(repo, torch_dtype=torch.float16,
+                                                                     use_safetensors=True, **kw)
+                    break
+                except (OSError, ValueError, EnvironmentError):
+                    continue
+        if pipe is None:                                # one-file checkpoint (Illustrious) or no diffusers folders
+            pipe = StableDiffusionXLPipeline.from_single_file(single_file_checkpoint(repo),
+                                                              torch_dtype=torch.float16)
         if self.cfg["scheduler"] == "euler_a":
             pipe.scheduler = EulerAncestralDiscreteScheduler.from_config(pipe.scheduler.config)
         else:
@@ -456,6 +532,70 @@ class SDXLRenderer:
             pass
 
 
+class AnimaRenderer:
+    """Anima through diffusers' modular pipeline (official diffusers repo).
+    Text only: no face references; negative prompt + CFG supported."""
+
+    def __init__(self, key: str = "anima", offload: bool = False, log: Callable[[str], None] = print):
+        self.cfg = dict(ANIMA)
+        self.key, self.offload, self.log, self.pipe = key, offload, log, None
+        self.negative = None
+
+    def load(self):
+        if self.pipe is not None:
+            return
+        import torch
+        from diffusers import ModularPipeline
+        if not torch.cuda.is_available():
+            raise RuntimeError("CUDA GPU not available - check the NVIDIA driver / PyTorch CUDA install")
+        try:
+            import torchvision  # noqa: F401  (Anima's transformer uses it)
+        except ImportError:
+            raise RuntimeError("Anima에 필요한 torchvision이 없어요 -> Install.bat을 다시 실행하세요")
+        repo = self.cfg["repo"]
+        self.log(f"loading {repo} on {torch.cuda.get_device_name(0)} (first time downloads ~6 GB) ...")
+        t = time.time()
+        pipe = ModularPipeline.from_pretrained(repo)
+        pipe.load_components(dtype=torch.bfloat16)
+        if self.offload:
+            pipe.enable_model_cpu_offload()
+        else:
+            pipe.to("cuda")
+        self._set_cfg(pipe, self.cfg["cfg"])
+        try:
+            pipe.set_progress_bar_config(disable=True)
+        except Exception:
+            pass
+        self.pipe, self.torch = pipe, torch
+        self.log(f"model ready ({time.time() - t:.0f}s)")
+
+    @staticmethod
+    def _set_cfg(pipe, scale: float) -> None:
+        guider = getattr(pipe, "guider", None)
+        if guider is not None and hasattr(guider, "new"):
+            pipe.update_components(guider=guider.new(guidance_scale=scale))
+
+    def draw(self, prompt, refs: list, width: int, height: int, seed: int):
+        self.load()
+        if not isinstance(prompt, str):
+            prompt = ", ".join(s for s, _ in prompt if s)
+        out = self.pipe(prompt=prompt, negative_prompt=self.negative or self.cfg["negative"],
+                        width=int(width) // 16 * 16, height=int(height) // 16 * 16,
+                        num_inference_steps=self.cfg["steps"],
+                        generator=self.torch.Generator("cpu").manual_seed(int(seed)), output="images")
+        return out[0] if isinstance(out, (list, tuple)) else out
+
+    def close(self):
+        self.pipe = None
+        try:
+            import gc
+            import torch
+            gc.collect()
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+
+
 class MultiRenderer:
     """Hands out the checkpoint for a style; only one is kept on the GPU at a time."""
 
@@ -467,7 +607,10 @@ class MultiRenderer:
         if model != self.name:
             if self.current is not None and hasattr(self.current, "close"):
                 self.current.close()
-            self.current = SDXLRenderer(model, offload=self.offload, log=self.log)
+            if engine_of(model) == "anima":
+                self.current = AnimaRenderer(model, offload=self.offload, log=self.log)
+            else:
+                self.current = SDXLRenderer(model, offload=self.offload, log=self.log)
             if self.steps:
                 self.current.cfg = dict(self.current.cfg, steps=self.steps)
             self.name = model
@@ -588,7 +731,7 @@ def run(panels_path: Path, renderer, root: Path, selection: set[int] | None = No
     key = style_key(data["style"])
     ep_dir = panels_path.parent
     migrate_legacy(root, ep_dir, log=log)
-    m = SDXL_MODELS[checkpoint_for(key)]
+    m = model_info(checkpoint_for(key))
     log(f"style: {STYLE_LABELS.get(key, key)} ({key}) - {m['repo']}, {m['license']}")
     seeds_path = image_dir(ep_dir, key) / "seeds.json"
     seeds = load_json(seeds_path, {})

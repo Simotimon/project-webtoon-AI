@@ -120,6 +120,12 @@ if ($LASTEXITCODE -ne 0 -or -not "$hasTorch".Trim()) {
     & $venvPy -m pip install torch --index-url https://download.pytorch.org/whl/cu128 --disable-pip-version-check
     if ($LASTEXITCODE -ne 0) { Fail "PyTorch(CUDA) 설치 실패. 인터넷 연결을 확인하고 다시 실행하세요." }
 }
+& $venvPy -c "import torchvision" 2>$null
+if ($LASTEXITCODE -ne 0) {
+    # Anima needs torchvision; the CUDA wheel index keeps it matched to the CUDA build of torch
+    & $venvPy -m pip install torchvision --index-url https://download.pytorch.org/whl/cu128 --disable-pip-version-check
+    if ($LASTEXITCODE -ne 0) { Warn "torchvision 설치 실패 - Anima 그림체만 못 써요. 나중에 Install.bat을 다시 실행하세요." }
+}
 & $venvPy -m pip install -e ".[image]" --quiet --disable-pip-version-check
 if ($LASTEXITCODE -ne 0) { Fail "그림 엔진(diffusers) 설치 실패. 인터넷 연결을 확인하고 다시 실행하세요." }
 $cuda = & $venvPy -c "import torch; print(torch.cuda.is_available())" 2>$null

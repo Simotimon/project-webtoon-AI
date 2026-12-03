@@ -2,6 +2,21 @@
 
 All changes are logged here, newest first.
 
+## v0.10.0 — 2026-12-03
+### Added
+- Three **trial styles** to compare against 애니/웹툰 (Animagine), all comic / anime art:
+  - **Illustrious XL 2.0** (`sdxl_illustrious`, SDXL) - one-file checkpoint, loaded with `from_single_file` (the right file is picked from the repo: top level, not GUIDED/fp8/LoRA, the largest). Quality tags first, very wide frames capped at 1216x832. License on its card: CreativeML Open RAIL-M (commercial OK). Faces via IP-Adapter like the other SDXL styles
+  - **NoobAI XL 1.1** (`sdxl_noobai`, SDXL) - NoobAI's own prompt prefix and negatives. **Non-commercial: its images may not be sold** (the app label says so). Faces via IP-Adapter
+  - **Anima Base 1.0** (`anima`) - new engine through diffusers' modular Anima pipeline (`circlestone-labs/Anima-Base-v1.0-Diffusers`, ~6 GB). Prompt = quality tags + Danbooru tags + sentences with no 75-token cut, its own negatives, CFG 4.5, 30 steps. No face adapter exists for it, so panels don't use the portraits (characters stay the same only through their written look). License: images may be used commercially, but using the model for revenue-generating work needs CircleStone's commercial license
+  - all three download on first use (not in the installer)
+- Installer step 5 adds `torchvision` (CUDA build) - Anima needs it
+### Changed
+- SDXL loader falls back to a single-file checkpoint when a repo has no diffusers folders
+- 그림체 비교 now runs all 5 styles (about 15 min on the 5060 Ti, plus first-time downloads)
+### Fixed
+- "19-year-old" counted as `mature male` (the word "old" matched) - young characters no longer get the mature tag
+- 64 tests; Anima was run against diffusers' real Anima pipeline with tiny random weights (CFG, negative prompt, sizes, same seed -> same picture). Not yet run with the real weights; the Illustrious single-file load is not tested offline (it needs the SDXL config from Hugging Face)
+
 ## v0.9.1 — 2026-12-03
 ### Removed
 - **FLUX 3 Image Klein** (the v0.9.0 trial style) and everything that came with it: the engine, the Gemma caption step, `FLUX3 Login.bat`, the installer hint. Reason: it is photoreal-oriented and the project wants comic / webtoon art

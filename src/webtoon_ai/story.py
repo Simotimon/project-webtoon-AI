@@ -45,10 +45,17 @@ STYLE_PRESETS = {
     # each style is one SDXL checkpoint; the text is its short style tags
     "sdxl_anime": "masterpiece, high score, great score, absurdres, manhwa style, clean lineart, cel shading",
     "sdxl_real": "cinematic film still, photorealistic, highly detailed, natural lighting, film grain",
+    # trial styles (v0.10.0): quality tags go first for these
+    "sdxl_illustrious": "masterpiece, best quality, amazing quality, very aesthetic, absurdres, newest, anime coloring",
+    "sdxl_noobai": "masterpiece, best quality, newest, absurdres, highres, safe, anime coloring",
+    "anima": "masterpiece, best quality, score_7, safe, newest, anime coloring",
 }
 STYLE_LABELS = {
     "sdxl_anime": "애니/웹툰 (Animagine XL 4.0)",
     "sdxl_real": "실사 (RealVisXL 5.0)",
+    "sdxl_illustrious": "Illustrious XL 2.0 (시험)",
+    "sdxl_noobai": "NoobAI XL 1.1 (시험, 비상업 - 판매 불가)",
+    "anima": "Anima (시험, 라이선스 확인)",
 }
 # Styles of the removed FLUX.2 [klein] engine (v0.8.3 and earlier) -> the
 # closest SDXL style, so old episodes and commands keep working.
