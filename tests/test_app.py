@@ -209,3 +209,31 @@ class RedoCharactersTest(unittest.TestCase):
         from webtoon_ai import app
         self.assertIn("--redo-characters", app.build_render_command("ep", "", None, None, True))
         self.assertNotIn("--redo-characters", app.build_render_command("ep"))
+
+
+class Stage1ExistingTest(unittest.TestCase):
+    def test_status_and_backup(self):
+        import hashlib, json, tempfile
+        from webtoon_ai import app, story
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            novel = d / "novel.txt"
+            novel.write_text("어느 날 아침.", encoding="utf-8")
+            ep = d / "ep"
+            ep.mkdir()
+            out = ep / "panels.json"
+            self.assertEqual(app.stage1_status(novel, out), ("new", 0))
+            sha = hashlib.sha1(story.read_text_file(novel).encode("utf-8")).hexdigest()
+            prog = {"source_sha1": sha, "chunk_chars": story.CHUNK_CHARS, "chunks_done": 1, "chunks_total": 3}
+            out.write_text(json.dumps({"panels": [{"id": 1}], "progress": prog}), encoding="utf-8")
+            self.assertEqual(app.stage1_status(novel, out), ("resume", 1))           # stopped part-way
+            prog["chunks_done"] = 3
+            out.write_text(json.dumps({"panels": [{"id": 1}, {"id": 2}], "progress": prog}), encoding="utf-8")
+            self.assertEqual(app.stage1_status(novel, out), ("exists", 2))           # finished: ask first
+            (ep / "images" / "sdxl_anime").mkdir(parents=True)
+            (ep / "images" / "sdxl_anime" / "0001.png").write_bytes(b"x")
+            kept = app.backup_episode(ep)
+            self.assertEqual(len(kept), 2)
+            self.assertTrue(out.exists())                                          # still there until overwritten
+            self.assertFalse((ep / "images").exists())                             # moved aside, not deleted
+            self.assertTrue(any((k / "sdxl_anime" / "0001.png").exists() for k in kept if k.is_dir()))

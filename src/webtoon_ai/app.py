@@ -75,6 +75,48 @@ def build_command(novel: str, episode: str, style: str, violence: str, model: st
     return cmd
 
 
+def stage1_status(novel: str | Path, out: Path) -> tuple[str, int]:
+    """What ▶ 시작 would do with this episode: ('new', 0), ('resume', n) when a run
+    of the same novel stopped part-way, or ('exists', n panels) when a finished or
+    different storyboard is already there (the story step refuses to overwrite it)."""
+    import hashlib
+    from .story import CHUNK_CHARS, load_json, read_text_file
+    if not Path(out).exists():
+        return "new", 0
+    old = load_json(out, {})
+    n = len(old.get("panels", []))
+    prog = old.get("progress", {})
+    try:
+        sha = hashlib.sha1(read_text_file(novel).encode("utf-8")).hexdigest()
+    except OSError:
+        sha = None
+    if (prog.get("source_sha1") == sha and prog.get("chunk_chars") == CHUNK_CHARS
+            and prog.get("chunks_done", 0) < prog.get("chunks_total", 0)):
+        return "resume", n
+    return "exists", n
+
+
+def backup_episode(ep_dir: Path) -> list[Path]:
+    """Before making a storyboard from scratch: keep the old panels.json and move
+    the old pictures aside (new cuts reuse the same numbers, so old pictures would
+    otherwise be taken as already drawn). Nothing is deleted."""
+    import shutil
+    import time
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    kept = []
+    panels = ep_dir / "panels.json"
+    if panels.exists():
+        dst = ep_dir / f"panels.backup-{stamp}.json"
+        shutil.copy2(panels, dst)
+        kept.append(dst)
+    images = ep_dir / "images"
+    if images.exists():
+        dst = ep_dir / f"images.backup-{stamp}"
+        images.rename(dst)
+        kept.append(dst)
+    return kept
+
+
 def build_render_command(episode: str, selection: str = "", style: str | None = None,
                          violence: str | None = None, redo_characters: bool = False) -> list[str]:
     cmd = [console_python(), "-u", "-m", "webtoon_ai.render", str(output_path(episode))]
@@ -411,8 +453,26 @@ def main() -> int:
         if not novel or not Path(novel).is_file():
             messagebox.showwarning("Webtoon AI", "소설 파일(.txt)을 먼저 골라주세요.")
             return
+        out = output_path(ep_var.get())
+        fresh = fresh_var.get()
+        status, n = stage1_status(novel, out)
+        if status == "exists" and not fresh:
+            fresh = messagebox.askyesno(
+                "Webtoon AI",
+                f"'{ep_var.get()}' 에피소드는 콘티가 이미 있어요 (컷 {n}개).\n\n"
+                "[예] 처음부터 다시 만들기\n"
+                "   - 지금 콘티는 panels.backup-날짜.json으로 보관해요\n"
+                "   - 지금 그림은 images.backup-날짜 폴더로 옮겨둬요 (새 컷과 안 섞이게)\n\n"
+                "[아니요] 그대로 두기\n"
+                "   - 그림은 아래 '🎨 그림 그리기'나 '그림체 비교'로 그리면 돼요")
+            if not fresh:
+                log("그대로 뒀어요. 그림은 '🎨 그림 그리기'로 그리세요.")
+                return
+        if fresh and status != "new":
+            for kept in backup_episode(out.parent):
+                log(f"보관: {kept.name}")
         cmd = build_command(novel, ep_var.get(), STYLES[style_var.get()], VIOLENCE[vio_var.get()],
-                            model_var.get(), bool(cfg.get("separate_gpus")), fresh_var.get())
+                            model_var.get(), bool(cfg.get("separate_gpus")), fresh)
         state.update(busy=True, stopped=False)
         start_btn.config(state="disabled")
         draw_btn.config(state="disabled")

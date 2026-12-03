@@ -2,6 +2,14 @@
 
 All changes are logged here, newest first.
 
+## v0.10.4 — 2026-12-03
+### Fixed
+- **▶ 시작 on an episode that already has a storyboard** just failed with "panels.json already exists. Use --fresh ...". The app now asks:
+  - 예: start over - the old `panels.json` is kept as `panels.backup-<date>.json` and the old pictures move to `images.backup-<date>/` (new cuts reuse the same numbers, so old pictures would otherwise count as already drawn). Nothing is deleted
+  - 아니요: leave it; draw with 🎨 그림 그리기 / 그림체 비교
+  - a run of the same novel that stopped part-way still resumes without asking; ticking 처음부터 다시 만들기 also backs up first
+- 67 tests
+
 ## v0.10.3 — 2026-12-03
 ### Removed
 - **실사 (RealVisXL 5.0, `sdxl_real`)**. Styles left: 애니/웹툰 (default), Illustrious XL 2.0 (trial), Anima (trial). Episodes and old style names that meant photoreal open as 애니/웹툰; `--download` (installer step 8) deletes its weights
