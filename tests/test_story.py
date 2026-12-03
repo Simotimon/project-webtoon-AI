@@ -120,7 +120,7 @@ class StyleViolenceTests(unittest.TestCase):
         self.assertEqual(story.resolve_style("SDXL_Anime"), story.STYLE_PRESETS["sdxl_anime"])
         self.assertEqual(story.resolve_style("oil painting"), "oil painting")
         self.assertIn("photorealistic", story.DEFAULT_STYLE)
-        self.assertEqual(set(story.STYLE_PRESETS), {"sdxl_real", "sdxl_anime"})
+        self.assertEqual(set(story.STYLE_PRESETS), {"sdxl_real", "sdxl_anime", "flux3"})
 
     def test_old_klein_styles_map_to_sdxl(self):
         # names and saved texts of the removed FLUX.2 [klein] styles

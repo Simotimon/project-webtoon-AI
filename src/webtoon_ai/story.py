@@ -42,13 +42,16 @@ DEFAULT_OLLAMA_URL = "http://localhost:11434"
 DEFAULT_OPENAI_URL = "http://localhost:1234/v1"  # LM Studio
 DEFAULT_CTX = 8192          # Ollama context window (its own default is too small)
 STYLE_PRESETS = {
-    # each style is one SDXL checkpoint; the text is its short style tags
+    # each style is one image model; SDXL styles take short tags, FLUX 3 a sentence
     "sdxl_real": "cinematic film still, photorealistic, highly detailed, natural lighting, film grain",
     "sdxl_anime": "masterpiece, high score, great score, absurdres, manhwa style, clean lineart, cel shading",
+    "flux3": ("Photorealistic cinematic film still, natural light, realistic skin and fabric textures, "
+              "muted colors, subtle film grain"),
 }
 STYLE_LABELS = {
     "sdxl_real": "실사 (RealVisXL 5.0)",
     "sdxl_anime": "애니/웹툰 (Animagine XL 4.0)",
+    "flux3": "FLUX 3 Klein 실사 (인물 참조, 시험용)",
 }
 # Styles of the removed FLUX.2 [klein] engine (v0.8.3 and earlier) -> the
 # closest SDXL style, so old episodes and commands keep working.

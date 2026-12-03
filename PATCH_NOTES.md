@@ -2,6 +2,22 @@
 
 All changes are logged here, newest first.
 
+## v0.9.0 — 2026-12-03
+### Added
+- **FLUX 3 Image Klein** as a third style: **FLUX 3 Klein 실사 (시험용)** (`flux3`)
+  - Black Forest Labs, Oct 2026, 5.6B, step-distilled (16 steps). Each character's portrait goes in as a reference image (up to 4 per panel, the model takes 10), so faces and clothes carry over like the old klein did
+  - runs through diffusers 0.43's modular pipeline (already installed), bf16 with automatic CPU offload so it fits a 16 GB card
+  - **Gemma writes the captions**: Klein needs long scene captions and normally runs its own 18.8 GB upsampler LLM. That model is skipped; Gemma 3 writes them with BFL's own upsampler instructions before drawing starts, then is unloaded if it shares the drawing GPU. Captions are cached (`outputs/_captions/flux3.json`), so redraws skip Gemma. Without Ollama the plain description is used (logged)
+  - prompts say "no text or speech bubbles" (the distilled model has no negative prompt)
+  - license: **FLUX Kommunity License** - images may be sold while yearly revenue (with affiliates) is under US$5M
+- **FLUX3 Login.bat**: Klein is gated on Hugging Face. It opens the model page (log in, Agree), logs this PC in (browser or token) and downloads the model (~20 GB, without the upsampler and the extra quantized copies). `webtoon-render --download --flux3-only` does the download part
+- Installer step 8 also fetches Klein when the PC is already logged in, otherwise prints the hint
+### Changed
+- 그림체 비교 includes FLUX 3; a style that can't run (e.g. Klein before login) is skipped instead of stopping the comparison
+- Error messages for gated/401 downloads explain the login steps
+- `transformers>=4.57` (Klein's text encoder is Qwen3-VL)
+- 6 new tests (68 total); the FLUX 3 drawing path was run against diffusers' real FLUX 3 pipeline with tiny random weights (text-only, 1 and 2 references, same seed -> same picture). Not yet run with the real weights
+
 ## v0.8.4 — 2026-12-03
 ### Removed
 - **FLUX.2 [klein] image engine** (4B and 9B): its look wasn't usable. SDXL draws everything now
