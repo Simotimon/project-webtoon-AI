@@ -418,6 +418,7 @@ class RenderTests(unittest.TestCase):
         try:
             f = render.open_log(self.root, ["panels.json", "--style-test"])
             print("hello log")
+            sys.stdout.write(" 47%|████▋     | 14/30 [00:18<00:21,  1.35s/it]\r")
             sys.stdout.flush()
         finally:
             f.close()
@@ -425,6 +426,7 @@ class RenderTests(unittest.TestCase):
         text = (self.root / "outputs" / render.LOG_NAME).read_text(encoding="utf-8")
         self.assertIn("webtoon-render panels.json --style-test", text)
         self.assertIn("hello log", text)
+        self.assertNotIn("14/30", text)                                  # progress bars not logged
 
     def test_long_prompts_split_at_commas(self):
         count = lambda s: len(s.split()) + 2                # 1 token per word, plus start/end
@@ -437,6 +439,31 @@ class RenderTests(unittest.TestCase):
         self.assertGreater(render.SDXL_LONG_TOKENS, render.SDXL_TOKENS)
         parts = [("1boy", 99), ("worn tactical gear", 80), ("desert", 70), ("dawn light", 50)]
         self.assertIn("dawn light", render.fit_prompt(parts, count, render.SDXL_LONG_TOKENS))
+
+    def test_anima_one_picture_one_look_and_empty_panels(self):
+        data = json.loads(self.panels.read_text(encoding="utf-8"))
+        data["style"] = story.resolve_style("anima")
+        data["panels"].append({"id": 9, "shot": "wide", "characters": [], "action": "", "location": "",
+                               "time_light": "dark"})
+        chars, panels = render.plan(data, self.ep, self.root)
+        self.assertNotIn(9, [j["id"] for j in panels])                 # empty scene break: not drawn
+        two = panels[1]["prompt"]
+        self.assertIn("all 2 people together in one shared scene, a single picture", two)
+        self.assertTrue(two.startswith("masterpiece, best quality, score_7, safe, newest, anime screencap"))
+        self.assertNotIn("shared scene", panels[2]["prompt"])           # one person: no hint
+        neg = panels[1]["negative"]
+        for t in ("split screen", "multiple views", "letterboxed", "western comics (style)", "english text"):
+            self.assertIn(t, neg)
+        # an episode saved with the v0.10.0 Anima style text keeps its folder and gets the new text
+        old = "masterpiece, best quality, score_7, safe, newest, anime coloring"
+        self.assertEqual(story.style_key(old), "anima")
+        self.assertEqual(story.resolve_style(old), story.STYLE_PRESETS["anima"])
+        logs = []
+        render.run(self.panels, FakeRenderer(), self.root, characters_only=True, log=logs.append)
+        self.assertFalse(any("empty panels" in m for m in logs))
+        self.panels.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        render.run(self.panels, FakeRenderer(), self.root, log=logs.append)
+        self.assertTrue(any("empty panels skipped" in m and "9" in m for m in logs))
 
     def test_render_command(self):
         cmd = app.build_render_command("ep01")

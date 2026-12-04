@@ -2,6 +2,17 @@
 
 All changes are logged here, newest first.
 
+## v0.10.6 — 2026-12-04
+First full episode drawn with Anima (124 panels). Problems found and fixed:
+### Fixed
+- **Two-person panels drawn as two side-by-side pictures** (most of the 82 panels with 2+ people): the prompt now says "all N people together in one shared scene, a single picture" and the negative blocks `split screen, multiple views, collage, comic, 2koma, 4koma, panel border, border`
+- **Black film bars / empty margins** (17 panels, e.g. 8, 13, 14, 60, 66): negative `letterboxed, pillarboxed, black bars`
+- **The look drifted** between 90s anime, modern anime and western-comic looks (Anima Base has no fixed default style): style tags now include `anime screencap`, and the negative blocks `western comics (style), american cartoon, retro artstyle, 1990s (style), 1980s (style), realistic, 3d`. Episodes saved with the old Anima text keep their folder and pick up the new text
+- **Text drawn into pictures** (74 "INSIDE SUV", 121 "Part 1 End"): negative `english text, subtitles`; `nsfw` added too
+- **Empty 콘티 panels** (no action, nobody in them - 121, 122) are skipped instead of drawn as black frames; the log lists them
+- `outputs/render.log` no longer fills up with progress bars
+- 70 tests
+
 ## v0.10.5 — 2026-12-03
 ### Fixed
 - **SDXL styles (애니/웹툰, Illustrious) ignored much of the scene**: SDXL's text encoders read only 75 tokens, so a panel's outfit, place and light were cut before drawing (cut 1 lost "worn tactical gear, desert, rocky terrain, pre-dawn" - hence the empty background and the hoodie). Prompts are now fitted to ~200 tokens, split at commas into 75-token pieces, each encoded by both text encoders and joined (positive and negative padded to the same number of pieces; pooled embedding from the first piece). Checked on the real SDXL pipeline: a one-piece prompt gives a pixel-identical picture to before; long prompts and 0/1/2 face references draw fine

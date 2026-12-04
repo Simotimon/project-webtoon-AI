@@ -62,7 +62,15 @@ SDXL_MODELS = {
 ANIMA = {"repo": "circlestone-labs/Anima-Base-v1.0-Diffusers", "steps": 30, "cfg": 4.5, "tags": True,
          "quality_first": True,
          "negative": "worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, "
-                     "chromatic aberration",
+                     "chromatic aberration, "
+                     # one picture, not a comic page or a film frame (v0.10.6: many 2-person panels
+                     # came out as two side-by-side pictures, some with black bars)
+                     "split screen, multiple views, collage, comic, 2koma, 4koma, panel border, border, "
+                     "letterboxed, pillarboxed, black bars, "
+                     # keep one look (Base drifted into western-comic and retro looks)
+                     "western comics (style), american cartoon, retro artstyle, 1990s (style), 1980s (style), "
+                     "realistic, 3d, "
+                     "english text, subtitles, nsfw",
          "license": "CircleStone Labs Non-Commercial v1.2: images may be used commercially, but using the model "
                     "itself for revenue-generating work needs their commercial license"}
 ALL_MODELS = {**SDXL_MODELS, "anima": ANIMA}
@@ -355,6 +363,11 @@ def _phash(text: str) -> str:
     return f"{zlib.crc32(text.encode('utf-8')) & 0xFFFFFFFF:08x}"
 
 
+def is_empty_panel(p: dict) -> bool:
+    """A 콘티 panel with no action, nobody in it and no manual prompt."""
+    return not (p.get("action") or "").strip() and not p.get("characters") and not p.get("prompt_override")
+
+
 def plan(data: dict, ep_dir: Path, root: Path, selection: set[int] | None = None,
          redo: bool = False, seeds: dict | None = None, key: str | None = None,
          out_dir: Path | None = None, redo_characters: bool = False) -> tuple[list[dict], list[dict]]:
@@ -419,12 +432,17 @@ def plan(data: dict, ep_dir: Path, root: Path, selection: set[int] | None = None
         seed = seeds.get(str(p["id"]), base_seed(ep_dir.name, p["id"]))
         if redo and out.exists():
             seed = (seed + 1_000_003) & 0x7FFFFFFF      # a new variation
+        if is_empty_panel(p):                           # nothing to draw (scene breaks the 콘티 left empty)
+            continue
         if p.get("prompt_override"):
             prompt = final_prompt(p)
         else:
             prompt = sdxl_prompt_parts(p, by_id, data.get("locations", {}), style, data.get("violence"),
                                        tag_style, quality_first)
             if anima:                                   # no 75-token limit: keep every piece
+                n = len([c for c in p.get("characters", []) if c in by_id])
+                if n >= 2:                              # otherwise it likes to draw one picture per person
+                    prompt.insert(3, (f"all {n} people together in one shared scene, a single picture", 96))
                 prompt = ", ".join(s for s, _ in prompt if s)
         w, h = shot_size(model, p.get("shot", "medium"))
         panel_jobs.append({"id": p["id"], "prompt": prompt, "model": model, "out": out, "seed": seed,
@@ -803,6 +821,10 @@ def run(panels_path: Path, renderer, root: Path, selection: set[int] | None = No
     seeds = load_json(seeds_path, {})
     char_jobs, panel_jobs = plan(data, ep_dir, root, selection, redo, seeds, key,
                                  redo_characters=redo_characters)
+    empty = [p["id"] for p in data["panels"] if is_empty_panel(p) and (selection is None or p["id"] in selection)]
+    if empty:
+        log(f"empty panels skipped (no action, nobody in them): {', '.join(map(str, empty))} - "
+            "fix them in 콘티 고치기 or add a prompt_override")
     if char_jobs and not characters_only:
         changed = {j["id"] for j in char_jobs if find_ref(root, j["id"], key)}
         if changed:
@@ -962,6 +984,9 @@ def missing_packages() -> list[str]:
 LOG_NAME = "render.log"         # outputs/render.log: the last runs' output, errors with tracebacks
 
 
+_PROGRESS = re.compile(r"\d+%\|.*\| *\d+/\d+ \[|[\d.]+(?:it/s|s/it)\]")
+
+
 class _Tee:
     """Write to the console (the app's log box) and to outputs/render.log."""
 
@@ -973,11 +998,12 @@ class _Tee:
             self.stream.write(s)
         except Exception:
             pass
-        try:
-            self.file.write(s)
-            self.file.flush()
-        except Exception:
-            pass
+        if not _PROGRESS.search(s):                 # progress bars stay out of the file
+            try:
+                self.file.write(s)
+                self.file.flush()
+            except Exception:
+                pass
         return len(s)
 
     def flush(self):

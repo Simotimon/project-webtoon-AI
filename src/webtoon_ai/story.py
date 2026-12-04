@@ -46,7 +46,7 @@ STYLE_PRESETS = {
     "sdxl_anime": "masterpiece, high score, great score, absurdres, manhwa style, clean lineart, cel shading",
     # trial styles (v0.10.0): quality tags go first for these
     "sdxl_illustrious": "masterpiece, best quality, amazing quality, very aesthetic, absurdres, newest, anime coloring",
-    "anima": "masterpiece, best quality, score_7, safe, newest, anime coloring",
+    "anima": "masterpiece, best quality, score_7, safe, newest, anime screencap, anime coloring",
 }
 STYLE_LABELS = {
     "sdxl_anime": "애니/웹툰 (Animagine XL 4.0)",
@@ -70,6 +70,7 @@ _LEGACY_TEXT = {      # how episodes saved those styles
     "Photorealistic cinematic film still": "sdxl_anime",
     "masterpiece, best quality, newest, absurdres, highres, safe": "sdxl_anime",   # v0.10.0 NoobAI
     "cinematic film still, photorealistic": "sdxl_anime",    # v0.8.4-v0.10.2 sdxl_real
+    "masterpiece, best quality, score_7, safe, newest, anime coloring": "anima",   # v0.10.0-v0.10.5 anima
 }
 DEFAULT_STYLE_KEY = "sdxl_anime"          # comic / webtoon art
 DEFAULT_STYLE = STYLE_PRESETS[DEFAULT_STYLE_KEY]
