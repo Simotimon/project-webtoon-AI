@@ -8,7 +8,7 @@ A local AI pipeline that turns **novel text** into a vertical-scroll **anti-war 
 
 ## Look & tone
 
-- **Default style:** comic / webtoon art (`--style sdxl_anime`, Animagine XL 4.0). Trial styles: `sdxl_illustrious`, `anima`; or pass your own style tags (drawn with Animagine).
+- **Default style:** anime art with Anima Base 1.0 (`--style anima`) - it follows the scene best. Other style: `sdxl_anime` (Animagine XL 4.0, keeps faces with IP-Adapter); or pass your own style tags (drawn with Animagine).
 - **Anti-war storyboarding rules** for the LLM: period-accurate uniforms, gear, vehicles and environments; show the human cost (fear, grief, exhaustion); never make violence look heroic or glamorous; no characters modeled on real, identifiable people.
 - **Violence mode:**
   - `--violence implied` (default) — horror shown through aftermath and symbols (an empty boot, a bloodstained letter, a trembling hand). Strongest emotionally; gore is also blocked in the negative prompt.
@@ -56,9 +56,8 @@ outputs/episode_01.png
 | Stage | Model | Why |
 |---|---|---|
 | Story → Panels | **Gemma 3 12B** (Google, via Ollama `gemma3:12b`) | Good Korean, stays in the input language, reliable JSON, fits 16 GB comfortably |
-| Images: 애니/웹툰 (default) | **Animagine XL 4.0** (`cagliostrolab/animagine-xl-4.0`, SDXL, fp16) | Anime / manhwa line art, prompted with Danbooru tags; **CreativeML Open RAIL++-M** |
-| Images: trial | **Illustrious XL 2.0** (`OnomaAIResearch/Illustrious-XL-v2.0`, SDXL, one-file checkpoint) | Big anime/illustration ecosystem; **CreativeML Open RAIL-M** on its model card (commercial OK) |
-| Images: trial | **Anima Base 1.0** (`circlestone-labs/Anima-Base-v1.0-Diffusers`, 2B, diffusers modular pipeline) | Newest anime model (2026). **CircleStone Non-Commercial v1.2**: generated images may be used commercially, but using the model itself for revenue-generating work needs their commercial license. No face adapter: characters are kept by their written look only. Needs `torchvision` (the installer adds it) |
+| Images: 애니/웹툰 | **Animagine XL 4.0** (`cagliostrolab/animagine-xl-4.0`, SDXL, fp16) | Anime / manhwa line art, prompted with Danbooru tags; **CreativeML Open RAIL++-M** |
+| Images: Anima (default) | **Anima Base 1.0** (`circlestone-labs/Anima-Base-v1.0-Diffusers`, 2B, diffusers modular pipeline) | Newest anime model (2026). **CircleStone Non-Commercial v1.2**: generated images may be used commercially, but using the model itself for revenue-generating work needs their commercial license. No face adapter: characters are kept by their written look only. Needs `torchvision` (the installer adds it) |
 | Faces | **IP-Adapter Plus Face** (`h94/IP-Adapter`, SDXL ViT-H) | Each character's portrait is used as their face in every panel; **Apache 2.0** |
 | Lettering | none (Pillow) | Diffusion models are unreliable at Korean text, so bubbles and text are drawn in code |
 
@@ -66,7 +65,7 @@ Optional: train a per-character **LoRA** (e.g. with ai-toolkit) once a main char
 
 > GPUs: Gemma 3 and the image model can each have their own card (pick the drawing GPU in the app), so both stay loaded. On one 16 GB GPU the LLM is unloaded before drawing. See *Two-GPU setup*.
 >
-> FLUX.2 [klein] 4B was the image model up to v0.8.3 and was removed in v0.8.4 (the look was not good enough). FLUX 3 Image Klein was tried in v0.9.0 and removed in v0.9.1 (photoreal-oriented; the project wants comic art). NoobAI XL 1.1 was tried in v0.10.0 and removed in v0.10.1 (non-commercial license). The photoreal RealVisXL style was removed in v0.10.3 (the project wants comic art). The installer deletes both models' weights if present. Old style names (`realistic`, `webtoon`, …) still work and map to `sdxl_real` / `sdxl_anime`.
+> FLUX.2 [klein] 4B was the image model up to v0.8.3 and was removed in v0.8.4 (the look was not good enough). FLUX 3 Image Klein was tried in v0.9.0 and removed in v0.9.1 (photoreal-oriented; the project wants comic art). NoobAI XL 1.1 was tried in v0.10.0 and removed in v0.10.1 (non-commercial license). The photoreal RealVisXL style was removed in v0.10.3 (the project wants comic art). Illustrious XL 2.0 was tried in v0.10.0 and removed in v0.10.8 (a flat base model that drew everyone young and ignored the character sheets); episodes saved with it open as Anima. The installer deletes these models' weights if present. Old style names (`realistic`, `webtoon`, …) still work and map to `sdxl_anime`.
 >
 > License: both SDXL checkpoints are CreativeML Open RAIL++-M and IP-Adapter is Apache 2.0 — commercial use of the images is allowed. Gemma 3 allows commercial use under the Gemma Terms of Use.
 
@@ -167,7 +166,7 @@ webtoon-story novel.txt -o outputs/ep01/panels.json
 - After editing panels or sheets, rebuild prompts:
   `webtoon-story outputs/ep01/panels.json --rebuild`
 - Two-GPU setup: Gemma stays loaded on the 5060 Ti. Single GPU: it is unloaded when the run ends so SDXL gets the VRAM (`--keep-loaded` / `--unload` to override).
-- Look: `--style sdxl_real|sdxl_anime|"your own style tags"`, `--violence implied|direct` (see *Look & tone*). Switch the style of an existing episode with `--rebuild --style sdxl_anime`.
+- Look: `--style anima|sdxl_anime|"your own style tags"`, `--violence implied|direct` (see *Look & tone*). Switch the style of an existing episode with `--rebuild --style sdxl_anime`.
 - Options: `--model`, `--ctx` (context size, default 8192), `--chunk-chars` (default 2500),
   `--backend openai --base-url http://localhost:1234/v1` for LM Studio.
 
@@ -212,9 +211,8 @@ webtoon-render outputs/ep01/panels.json --characters-only
 
 | key | 앱 이름 | model | prompting |
 |---|---|---|---|
-| `sdxl_anime` (default) | 애니/웹툰 | Animagine XL 4.0 | Danbooru tags: `1boy, male focus, mature male, cowboy shot, …` first, quality tags last; a gender guard in the negatives |
-| `sdxl_illustrious` | Illustrious XL 2.0 (시험) | Illustrious XL v2.0 | Danbooru tags with quality tags **first**; very wide frames capped at 1216×832 (its weak spot); faces via IP-Adapter |
-| `anima` | Anima (시험) | Anima Base 1.0 | quality tags + Danbooru tags + full sentences (no 75-token limit), CFG 4.5, 30 steps; no face references |
+| `sdxl_anime` | 애니/웹툰 | Animagine XL 4.0 | Danbooru tags: `1boy, male focus, mature male, cowboy shot, …` first, quality tags last; a gender guard in the negatives |
+| `anima` (default) | Anima | Anima Base 1.0 | quality tags + Danbooru tags + full sentences (no 75-token limit), CFG 4.5, 30 steps; no face references |
 
 Your own style text (`--style "oil painting, thick brush strokes"`) is drawn with Animagine. Prompts are compacted to SDXL's 75-token limit (names removed, lowest-priority details dropped first) and the negative prompt blocks text and speech bubbles.
 

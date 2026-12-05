@@ -119,10 +119,12 @@ class StyleViolenceTests(unittest.TestCase):
     def test_presets_and_custom_style(self):
         self.assertEqual(story.resolve_style("SDXL_Anime"), story.STYLE_PRESETS["sdxl_anime"])
         self.assertEqual(story.resolve_style("oil painting"), "oil painting")
-        self.assertIn("manhwa style", story.DEFAULT_STYLE)
+        self.assertIn("anime screencap", story.DEFAULT_STYLE)                              # Anima (v0.10.8)
         self.assertEqual(story.resolve_style("flux3"), story.STYLE_PRESETS["sdxl_anime"])   # removed trial style
-        self.assertEqual(set(story.STYLE_PRESETS),
-                         {"sdxl_anime", "sdxl_illustrious", "anima"})
+        self.assertEqual(list(story.STYLE_PRESETS), ["anima", "sdxl_anime"])           # first = default
+        self.assertEqual(story.resolve_style("sdxl_illustrious"), story.STYLE_PRESETS["anima"])  # removed
+        old = "masterpiece, best quality, amazing quality, very aesthetic, absurdres, newest, anime coloring"
+        self.assertEqual(story.style_key(old), "anima")                 # episodes saved with Illustrious
         self.assertEqual(story.resolve_style("sdxl_real"), story.STYLE_PRESETS["sdxl_anime"])     # removed
         self.assertEqual(story.resolve_style("sdxl_noobai"), story.STYLE_PRESETS["sdxl_anime"])   # removed
 
@@ -345,10 +347,10 @@ class CliTests(unittest.TestCase):
         data = json.loads(self.out.read_text(encoding="utf-8"))
         self.assertEqual(data["violence"], "direct")
         self.assertTrue(data["panels"][0]["prompt"].startswith("masterpiece"))
-        story.main([str(self.out), "--rebuild", "--style", "sdxl_illustrious",
+        story.main([str(self.out), "--rebuild", "--style", "sdxl_anime",
                     "--characters", str(self.chars), "--locations", str(self.locs)])
         data = json.loads(self.out.read_text(encoding="utf-8"))
-        self.assertTrue(data["panels"][0]["prompt"].startswith("masterpiece, best quality, amazing quality"))
+        self.assertTrue(data["panels"][0]["prompt"].startswith("masterpiece, high score"))
 
     def test_unload_default_follows_env(self):
         import os

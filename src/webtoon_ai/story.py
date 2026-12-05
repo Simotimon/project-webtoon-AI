@@ -42,16 +42,13 @@ DEFAULT_OLLAMA_URL = "http://localhost:11434"
 DEFAULT_OPENAI_URL = "http://localhost:1234/v1"  # LM Studio
 DEFAULT_CTX = 8192          # Ollama context window (its own default is too small)
 STYLE_PRESETS = {
-    # each style is one SDXL checkpoint; the text is its short style tags
-    "sdxl_anime": "masterpiece, high score, great score, absurdres, manhwa style, clean lineart, cel shading",
-    # trial styles (v0.10.0): quality tags go first for these
-    "sdxl_illustrious": "masterpiece, best quality, amazing quality, very aesthetic, absurdres, newest, anime coloring",
+    # each style is one image model; the text is its short style tags (the first one is the default)
     "anima": "masterpiece, best quality, score_7, safe, newest, anime screencap, anime coloring",
+    "sdxl_anime": "masterpiece, high score, great score, absurdres, manhwa style, clean lineart, cel shading",
 }
 STYLE_LABELS = {
-    "sdxl_anime": "애니/웹툰 (Animagine XL 4.0)",
-    "sdxl_illustrious": "Illustrious XL 2.0 (시험)",
-    "anima": "Anima (시험, 라이선스 확인)",
+    "anima": "Anima (기본, 라이선스 확인)",
+    "sdxl_anime": "애니/웹툰 (Animagine XL 4.0, 얼굴 고정)",
 }
 # Styles of the removed FLUX.2 [klein] engine (v0.8.3 and earlier) -> the
 # closest SDXL style, so old episodes and commands keep working.
@@ -62,6 +59,7 @@ LEGACY_STYLES = {
     "real": "sdxl_anime", "anime": "sdxl_anime", "sdxl_real": "sdxl_anime",
     "flux3": "sdxl_anime",                    # FLUX 3 Klein trial style (v0.9.0), removed in v0.9.1
     "sdxl_noobai": "sdxl_anime",              # NoobAI trial style (v0.10.0), removed in v0.10.1
+    "sdxl_illustrious": "anima",              # Illustrious trial style (v0.10.0), removed in v0.10.8
 }
 _LEGACY_TEXT = {      # how episodes saved those styles
     "Cinematic semi-realistic illustration": "sdxl_anime", "Korean webtoon style": "sdxl_anime",
@@ -71,8 +69,9 @@ _LEGACY_TEXT = {      # how episodes saved those styles
     "masterpiece, best quality, newest, absurdres, highres, safe": "sdxl_anime",   # v0.10.0 NoobAI
     "cinematic film still, photorealistic": "sdxl_anime",    # v0.8.4-v0.10.2 sdxl_real
     "masterpiece, best quality, score_7, safe, newest, anime coloring": "anima",   # v0.10.0-v0.10.5 anima
+    "masterpiece, best quality, amazing quality, very aesthetic": "anima",          # v0.10.0-v0.10.7 Illustrious
 }
-DEFAULT_STYLE_KEY = "sdxl_anime"          # comic / webtoon art
+DEFAULT_STYLE_KEY = "anima"               # anime art; follows the scene best (v0.10.8)
 DEFAULT_STYLE = STYLE_PRESETS[DEFAULT_STYLE_KEY]
 # Two-GPU setup (Gemma and the image model on different cards): set this
 # environment variable to 1 once, and the LLM stays loaded after a run.
@@ -504,7 +503,7 @@ def _legacy_key(style: str) -> str | None:
 
 
 def resolve_style(style: str) -> str:
-    """A preset name (sdxl_anime, sdxl_illustrious, anima, or an old name like realistic)
+    """A preset name (anima, sdxl_anime, or an old name like realistic)
     or your own style tags."""
     s = (style or "").strip()
     if s.lower() in STYLE_PRESETS:

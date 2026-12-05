@@ -1,3 +1,3 @@
 """project-webtoon-AI: novel -> vertical webtoon pipeline."""
 
-__version__ = "0.10.7"
+__version__ = "0.10.8"

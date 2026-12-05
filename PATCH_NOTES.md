@@ -2,6 +2,17 @@
 
 All changes are logged here, newest first.
 
+## v0.10.8 — 2026-12-06
+Anima becomes the main style; Illustrious is removed.
+### Changed
+- **Anima is the default style** (first in the 그림체 list, `--style` default for new episodes): of the styles tried it follows the scene best. Its model license (CircleStone Non-Commercial v1.2) lets you sell the pictures, but using the model itself for revenue-generating work needs their commercial license - check before selling
+- 애니/웹툰 (Animagine XL 4.0) stays as the second style, labelled "얼굴 고정" (it keeps faces with IP-Adapter; Anima can't yet). Your own style tags are still drawn with Animagine
+- The installer now downloads Anima too (on top of Animagine and IP-Adapter); the step text no longer mentions the removed photoreal model
+- 그림체 비교 draws the two styles (about 7 minutes on the 5060 Ti)
+### Removed
+- **Illustrious XL 2.0** (trial since v0.10.0). Drawing the full episode showed a flat, washed-out pastel look, everyone drawn young (the 30s mercenary as a teenage boy), and the character sheets ignored (the Black woman in her 30s drawn pale, the grey-haired 50s man with long purple hair). It is a base model meant for further training. Episodes saved with it open as Anima; the installer deletes its ~7 GB checkpoint. Pictures already drawn in `images/sdxl_illustrious/` are left alone
+- 70 tests
+
 ## v0.10.7 — 2026-12-05
 Checked the 10 redrawn v0.10.6 panels (8, 9, 11, 14, 19, 20, 54, 57, 74, 84): split pictures, film bars, western-comic look, text and Diego's bubblegum are gone. Two prompt bugs were left:
 ### Fixed

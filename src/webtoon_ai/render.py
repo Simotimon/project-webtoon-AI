@@ -3,10 +3,9 @@
 Runs on the image GPU and never sends anything off the PC. Model weights
 download once from Hugging Face.
 
-  Styles = SDXL checkpoints (images may be sold, CreativeML Open RAIL++-M):
-      sdxl_anime        Animagine XL 4.0     anime / webtoon (default)
-      sdxl_illustrious  Illustrious XL 2.0   trial
-      anima             Anima Base 1.0       trial, own engine (no face references)
+  Styles:
+      anima             Anima Base 1.0       anime (default), own engine (no face references)
+      sdxl_anime        Animagine XL 4.0     anime / webtoon, SDXL, CreativeML Open RAIL++-M
   Faces: IP-Adapter Plus Face (Apache 2.0) - each character's portrait is
   used as their face, one face per left-to-right strip of the panel.
 
@@ -34,7 +33,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import gpu
-from .story import (DEFAULT_STYLE_KEY, MAX_REFS, STYLE_LABELS, STYLE_PRESETS, final_prompt, load_json,
+from .story import (MAX_REFS, STYLE_LABELS, STYLE_PRESETS, final_prompt, load_json,
                     on_screen, rebuild_prompts, resolve_style, save_json, style_key, visual_text,
                     is_violent, VIOLENCE_MODES)
 
@@ -46,17 +45,13 @@ SDXL_MODELS = {
                    "negative": "worst quality, low quality, low score, bad score, average score, username, "
                                "error, extra digits, fewer digits",
                    "license": "CreativeML Open RAIL++-M (commercial OK)"},
-    # trial styles (v0.10.0). quality_first: these were trained with quality tags at the front.
-    # single_file: the repo ships one .safetensors checkpoint, not diffusers folders.
-    "sdxl_illustrious": {"repo": "OnomaAIResearch/Illustrious-XL-v2.0", "single_file": True, "trial": True,
-                         "scheduler": "euler_a", "steps": 28, "cfg": 5.5, "tags": True, "quality_first": True,
-                         "ip_scale": 0.4, "ip_end": 0.5,
-                         "negative": "worst quality, low quality, lowres, bad quality, displeasing, very displeasing, "
-                                     "username, watermark",
-                         # very wide frames are its weak spot: keep them to 1216x832
-                         "sizes": {"establishing": (1216, 832), "extreme close-up": (1216, 832)},
-                         "license": "CreativeML Open RAIL-M (commercial OK)"},
+    # Options a checkpoint can set: quality_first (quality tags at the front), single_file (the
+    # repo ships one .safetensors, not diffusers folders), trial (not fetched by the installer),
+    # sizes (per-shot overrides). Illustrious XL 2.0 (v0.10.0-v0.10.7) used them; it was removed:
+    # a flat, washed-out base model that drew everyone young and ignored the character sheets.
 }
+# Your own style tags are written in SDXL tag form, so they are drawn with this checkpoint.
+CUSTOM_STYLE_MODEL = "sdxl_anime"
 # Anima (CircleStone Labs + Comfy Org): 2B, its own diffusers pipeline. No face
 # adapter exists for it, so characters are kept by their written look only.
 ANIMA = {"repo": "circlestone-labs/Anima-Base-v1.0-Diffusers", "steps": 30, "cfg": 4.5, "tags": True,
@@ -92,8 +87,8 @@ SDXL_LONG_TOKENS = 200
 
 
 def checkpoint_for(key: str) -> str:
-    """Which model draws a style: its own, or the default one for your own style tags."""
-    return key if key in ALL_MODELS else DEFAULT_STYLE_KEY
+    """Which model draws a style: its own, or Animagine for your own style tags."""
+    return key if key in ALL_MODELS else CUSTOM_STYLE_MODEL
 
 
 def model_info(model: str) -> dict:
@@ -948,7 +943,7 @@ p {{ color:#9a968e; }}
 
 OLD_REPOS = ("black-forest-labs/FLUX.2-klein-4B", "black-forest-labs/FLUX.2-klein-9B",   # removed engines
              "black-forest-labs/flux-3-image-klein", "black-forest-labs/flux-3-image-klein-pup",
-             "Laxhar/noobai-XL-1.1", "SG161222/RealVisXL_V5.0")
+             "Laxhar/noobai-XL-1.1", "SG161222/RealVisXL_V5.0", "OnomaAIResearch/Illustrious-XL-v2.0")
 
 
 def remove_old_models(log: Callable[[str], None] = print) -> float:
@@ -970,12 +965,18 @@ def remove_old_models(log: Callable[[str], None] = print) -> float:
 
 
 def download_models(log: Callable[[str], None] = print) -> None:
-    """Fetch the main SDXL checkpoints (fp16) and the IP-Adapter face model once.
-    Trial styles download the first time they draw. One model failing does not
-    stop the others (the face model above all)."""
+    """Fetch Anima (the default style), the SDXL checkpoints (fp16) and the
+    IP-Adapter face model once. Trial styles download the first time they draw.
+    One model failing does not stop the others (the face model above all)."""
     from diffusers import DiffusionPipeline
-    from huggingface_hub import hf_hub_download
+    from huggingface_hub import hf_hub_download, snapshot_download
     failed = []
+    log(f"{STYLE_LABELS.get('anima', 'anima')}: {ANIMA['repo']} ...")
+    try:
+        snapshot_download(ANIMA["repo"])
+    except Exception as e:
+        log(f"  failed: {e}")
+        failed.append("anima")
     for key, m in SDXL_MODELS.items():
         if m.get("trial") or m.get("single_file"):
             continue
