@@ -2,6 +2,14 @@
 
 All changes are logged here, newest first.
 
+## v0.10.7 — 2026-12-05
+Checked the 10 redrawn v0.10.6 panels (8, 9, 11, 14, 19, 20, 54, 57, 74, 84): split pictures, film bars, western-comic look, text and Diego's bubblegum are gone. Two prompt bugs were left:
+### Fixed
+- **"Do Yoon holds his phone" became "Character 1 holds his Character 2 to his ear"** (panel 9 drew him pressing another man's face to his ear): single words of a descriptive name like "Unnamed Phone Caller" ("phone", "caller") were treated as that person's name. Descriptive names (unnamed / unknown / old / soldier ...) now only match as a whole ("phone caller")
+- **A voice on the phone was drawn as a second person** (panels 9, 11, 12, 15, 116, 117, 124): characters that are only heard (a phone caller, a radio voice, a narrator - a voice with no look written) are left out of the picture and get no portrait. The person talking to them is shown holding a phone (or a radio) unless the scene already says so. `"offscreen": true/false` in `characters.json` overrides the guess
+- **Two men both became "the man"** ("the man grabs the man's duffel bag", panel 19): with two people of the same kind the scene now says "the man on the left / on the right", matching the look pieces. The mood line no longer leaks "Character 2: calm" (74, 84)
+- 70 tests
+
 ## v0.10.6 — 2026-12-04
 First full episode drawn with Anima (124 panels). Problems found and fixed:
 ### Fixed

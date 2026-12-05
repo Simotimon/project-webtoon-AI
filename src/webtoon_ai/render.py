@@ -35,7 +35,7 @@ from typing import Callable
 
 from . import gpu
 from .story import (DEFAULT_STYLE_KEY, MAX_REFS, STYLE_LABELS, STYLE_PRESETS, final_prompt, load_json,
-                    rebuild_prompts, resolve_style, save_json, style_key, visual_text,
+                    on_screen, rebuild_prompts, resolve_style, save_json, style_key, visual_text,
                     is_violent, VIOLENCE_MODES)
 
 # One SDXL checkpoint per style; IP-Adapter (Apache 2.0) keeps faces.
@@ -121,6 +121,32 @@ def _who(appearance: str) -> str:
     return "the man"
 
 
+def _people(text: str, chars: list[dict], pos: list[str]) -> str:
+    """"Character 1 grabs Character 2's bag" -> "the man on the left grabs the
+    man on the right's bag": the same words the look pieces use, so two men
+    don't both become just "the man"."""
+    whos = [_who(c.get("appearance", "")) for c in chars]
+    for i, w in enumerate(whos):
+        label = f"{w} {pos[i]}" if whos.count(w) > 1 and i < len(pos) and pos[i] else w
+        text = text.replace(f"Character {i + 1}", label)
+    return text
+
+
+_PHONE = re.compile(r"phone|caller|전화", re.I)
+_RADIO = re.compile(r"radio|intercom|무전", re.I)
+
+
+def _device(heard: list[dict]) -> str:
+    """Someone only heard (a phone caller, a radio voice): what the visible
+    people are holding instead."""
+    text = " ".join(f"{c.get('name', '')} {c['id']} {c.get('appearance', '')}" for c in heard)
+    if _PHONE.search(text):
+        return "talking on a smartphone held to the ear"
+    if _RADIO.search(text):
+        return "speaking into a handheld radio"
+    return ""
+
+
 def _short(text: str, words: int) -> str:
     w = (text or "").replace("\n", " ").split()
     return " ".join(w[:words]).rstrip(",.;")
@@ -185,8 +211,8 @@ def sdxl_prompt_parts(panel: dict, by_id: dict, locations: dict, tags: str,
     (higher = keep longer). Names never appear; nothing is said aloud.
     tag_style: Danbooru subject tags (anime checkpoints); quality tags go last,
     or first with quality_first (Illustrious, NoobAI, Anima)."""
-    chars = [by_id[c] for c in panel.get("characters", []) if c in by_id][:MAX_REFS]
-    others = [c for cid, c in by_id.items() if cid not in panel.get("characters", [])]
+    chars = on_screen(panel, by_id)[:MAX_REFS]
+    others = [c for c in by_id.values() if c not in chars]
     n = len(chars)
     shot = panel.get("shot", "medium")
     if tag_style:
@@ -194,16 +220,19 @@ def sdxl_prompt_parts(panel: dict, by_id: dict, locations: dict, tags: str,
                                                            (_SHOT_TAGS.get(shot, "cowboy shot"), 90)]
     else:
         parts = [(tags, 100), ({0: "no humans", 1: "solo"}.get(n, f"{n} people"), 95), (f"{shot} shot", 90)]
-    action = visual_text(panel.get("action", ""), chars, others)
-    for i, c in enumerate(chars, 1):
-        action = action.replace(f"Character {i}", _who(c.get("appearance", "")))
+    pos = ["on the left", "on the right", "in the middle", "in the back"] if n > 1 else [""]
+    action = _people(visual_text(panel.get("action", ""), chars, others), chars, pos)
     if action:
         parts.append((_short(action, 24), 85))
-    pos = ["on the left", "on the right", "in the middle", "in the back"] if n > 1 else [""]
+    heard = [by_id[c] for c in panel.get("characters", []) if c in by_id and by_id[c] not in chars]
+    if n and heard and not re.search(r"phone|radio|intercom|전화|무전", action, re.I):
+        device = _device(heard)                         # talking to a voice: show the device
+        if device:
+            parts.append((device, 84))
     for i, c in enumerate(chars):
         look = _short(c.get("appearance", ""), 14)
         parts.append(((f"{pos[i]}: " if pos[i] else "") + look, 80 - i))
-    emo = visual_text(panel.get("emotion", ""), chars, others)
+    emo = _people(visual_text(panel.get("emotion", ""), chars, others), chars, pos)
     if emo:
         parts.append((_short(emo, 6), 60))
     loc = locations.get(panel.get("location", ""), {})
@@ -380,9 +409,9 @@ def plan(data: dict, ep_dir: Path, root: Path, selection: set[int] | None = None
     panels = [p for p in data["panels"] if selection is None or p["id"] in selection]
     used = []
     for p in panels:
-        for cid in p.get("characters", [])[:MAX_REFS]:
-            if cid in by_id and cid not in used:
-                used.append(cid)
+        for c in on_screen(p, by_id)[:MAX_REFS]:        # a voice on the phone gets no portrait
+            if c["id"] not in used:
+                used.append(c["id"])
     model = checkpoint_for(key)
     info = model_info(model)
     anima = engine_of(model) == "anima"
@@ -440,18 +469,16 @@ def plan(data: dict, ep_dir: Path, root: Path, selection: set[int] | None = None
             prompt = sdxl_prompt_parts(p, by_id, data.get("locations", {}), style, data.get("violence"),
                                        tag_style, quality_first)
             if anima:                                   # no 75-token limit: keep every piece
-                n = len([c for c in p.get("characters", []) if c in by_id])
+                n = len(on_screen(p, by_id)[:MAX_REFS])
                 if n >= 2:                              # otherwise it likes to draw one picture per person
                     prompt.insert(3, (f"all {n} people together in one shared scene, a single picture", 96))
                 prompt = ", ".join(s for s, _ in prompt if s)
         w, h = shot_size(model, p.get("shot", "medium"))
         panel_jobs.append({"id": p["id"], "prompt": prompt, "model": model, "out": out, "seed": seed,
-                           "negative": sdxl_negative(data.get("violence"), model,
-                                                     [by_id[c] for c in p.get("characters", []) if c in by_id]),
+                           "negative": sdxl_negative(data.get("violence"), model, on_screen(p, by_id)),
                            "width": w, "height": h,
                            # Anima has no face adapter: its pictures don't use the portraits
-                           "refs": [] if anima else [cid for cid in p.get("characters", [])[:MAX_REFS]
-                                                     if cid in by_id]})
+                           "refs": [] if anima else [c["id"] for c in on_screen(p, by_id)[:MAX_REFS]]})
     return char_jobs, panel_jobs
 
 

@@ -465,6 +465,37 @@ class RenderTests(unittest.TestCase):
         render.run(self.panels, FakeRenderer(), self.root, log=logs.append)
         self.assertTrue(any("empty panels skipped" in m and "9" in m for m in logs))
 
+    def test_voice_only_characters_are_not_drawn(self):
+        caller = {"id": "unnamed_phone_caller", "name": "Unnamed Phone Caller",
+                  "appearance": "Unknown, male voice, sounds amused and slightly pitying."}
+        guy = {"id": "do_yoon", "name": "Do Yoon", "appearance": "man, 30s, short dark hair, lean build"}
+        diego = {"id": "diego", "name": "Diego Barrella", "appearance": "male, 30s, tanned skin, muscular build"}
+        self.assertTrue(story.is_offscreen(caller))
+        self.assertFalse(story.is_offscreen(guy))
+        self.assertFalse(story.is_offscreen({**caller, "offscreen": False}))     # the sheet decides
+        data = {"title": "t", "style": story.resolve_style("anima"), "characters": [caller, guy, diego],
+                "locations": {}, "panels": [
+                    {"id": 1, "shot": "medium", "characters": ["do_yoon", "unnamed_phone_caller"],
+                     "action": "Do Yoon holds his phone to his ear.", "location": "", "time_light": ""},
+                    {"id": 2, "shot": "medium", "characters": ["do_yoon", "unnamed_phone_caller"],
+                     "action": "Do Yoon replies to the phone caller.", "location": "", "time_light": ""},
+                    {"id": 3, "shot": "medium", "characters": ["diego", "do_yoon"],
+                     "action": "Diego Barrella grabs Do Yoon's duffel bag.", "emotion": "Diego Barrella: smug",
+                     "location": "", "time_light": ""}]}
+        story.rebuild_prompts(data)
+        self.assertIn("holds his phone to his ear", data["panels"][0]["prompt"])  # 'phone' is not a name
+        self.assertNotIn("Character 2", data["panels"][0]["prompt"])
+        chars, panels = render.plan(data, self.ep, self.root)
+        self.assertEqual(sorted(c["id"] for c in chars), ["diego", "do_yoon"])  # no portrait of a voice
+        one = panels[0]["prompt"]
+        self.assertIn("1boy, solo", one)
+        self.assertNotIn("shared scene", one)
+        self.assertIn("talking on a smartphone", panels[1]["prompt"])
+        self.assertNotIn("talking on a smartphone", one)                       # already says phone
+        three = panels[2]["prompt"]
+        self.assertIn("the man on the left grabs the man on the right's duffel bag", three)
+        self.assertIn("the man on the left: smug", three)
+
     def test_render_command(self):
         cmd = app.build_render_command("ep01")
         self.assertEqual(cmd[1:4], ["-u", "-m", "webtoon_ai.render"])

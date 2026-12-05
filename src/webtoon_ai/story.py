@@ -611,6 +611,10 @@ def _name_variants(c: dict) -> list[str]:
     out = [c.get("name", "")] + _as_list(c.get("aliases"))
     out += [c["id"].replace("_", " "), c["id"].replace("_", "-"), c["id"]]
     out += _name_tokens_raw(c)
+    if _descriptive_name(c):            # 'Unnamed Phone Caller' is also written 'the phone caller'
+        core = [w for w in str(c.get("name", "")).split() if w.lower() not in _GENERIC_WORDS]
+        if len(core) >= 2:
+            out.append(" ".join(core))
     return sorted({v.strip() for v in out if isinstance(v, str) and v.strip()
                    and (len(v.strip()) >= 2 or _HANGUL.search(v))}, key=len, reverse=True)
 
@@ -620,13 +624,44 @@ _GENERIC_WORDS = {"unnamed", "unknown", "child", "kid", "boy", "girl", "man", "w
                   "mr", "mrs", "ms", "sir", "team", "leader", "captain", "chief"}
 
 
+def _descriptive_name(c: dict) -> bool:
+    """'Unnamed Phone Caller', 'Old Soldier': a description, not a name. Its
+    words are ordinary nouns ('phone'), so they must not stand for the person."""
+    words = re.split(r"[\s_\-]+", f"{c.get('name', '')} {c['id']}".lower())
+    return any(w in _GENERIC_WORDS for w in words)
+
+
 def _name_tokens_raw(c: dict) -> list[str]:
+    if _descriptive_name(c):
+        return []
     words = []
     for src in [c.get("name", "")] + _as_list(c.get("aliases")):
         if isinstance(src, str):
             words += src.split()
     words += re.split(r"[_\-]+", c["id"])
     return [w for w in words if (_HANGUL.search(w) or len(w) >= 3) and w.lower() not in _GENERIC_WORDS]
+
+
+_OFFSCREEN_NAME = re.compile(r"\b(phone|caller|voice|radio|narrator|announcer|intercom|off[- ]?screen)\b|전화|목소리|무전",
+                             re.I)
+_VOICE = re.compile(r"\bvoices?\b|목소리", re.I)
+_LOOK = re.compile(r"\b(hair|eyes?|face|build|wear\w*|cloth\w*|skin|beard|uniform|gear|tall|jacket|shirt|suit|"
+                   r"glasses|scar\w*|dress\w*|coat)\b|머리|눈|체격|피부|옷|키가", re.I)
+
+
+def is_offscreen(c: dict) -> bool:
+    """Only heard, never seen (a voice on the phone, a radio, a narrator):
+    nobody to draw. "offscreen": true/false in the character sheet decides."""
+    if c.get("offscreen") is not None:
+        return bool(c["offscreen"])
+    look = c.get("appearance") or ""
+    heard = _OFFSCREEN_NAME.search(f"{c.get('name', '')} {c['id'].replace('_', ' ')}") or _VOICE.search(look)
+    return bool(heard) and not _LOOK.search(look)
+
+
+def on_screen(panel: dict, by_id: dict[str, dict]) -> list[dict]:
+    """The panel's characters that are actually in the picture."""
+    return [by_id[c] for c in panel.get("characters", []) if c in by_id and not is_offscreen(by_id[c])]
 
 
 def visual_text(text: str, panel_chars: list[dict], other_chars: list[dict]) -> str:
@@ -641,9 +676,11 @@ def visual_text(text: str, panel_chars: list[dict], other_chars: list[dict]) -> 
         for v in _name_variants(c):
             text = re.sub(rf"(?<![\w가-힣]){re.escape(v)}(?![\w가-힣])", f"Character {i}", text, flags=re.I)
     for c in other_chars:
+        who = "an unseen voice" if is_offscreen(c) else "another person"
         for v in _name_variants(c):
-            text = re.sub(rf"(?<![\w가-힣]){re.escape(v)}(?![\w가-힣])", "another person", text, flags=re.I)
+            text = re.sub(rf"(?<![\w가-힣]){re.escape(v)}(?![\w가-힣])", who, text, flags=re.I)
     text = re.sub(r"(Character \d)(?:\s+Character \d)+", r"\1", text)
+    text = re.sub(r"\b(?:the|a|an)\s+(an unseen voice|another person)\b", r"\1", text, flags=re.I)
     # a leftover family name right before a replaced name: "Han Character 1" -> "Character 1"
     text = re.sub(r"\b(?!(?:The|A|An|Then|When|As|While|And|But|With|Behind|Near|Suddenly|Meanwhile)\b)"
                   r"[A-Z][a-z]{1,10}\s+(Character \d)", r"\1", text)
@@ -684,11 +721,11 @@ def build_prompt(panel: dict, characters: dict[str, dict], locations: dict[str, 
     prompt itself is built from the same data in render.sdxl_prompt_parts.)"""
     shot = panel.get("shot") or "medium"
     parts = [style.rstrip(". ") + ".", f"{_article(shot)} {shot} shot."]
-    refs = [characters[c] for c in panel.get("characters", []) if c in characters]
+    refs = on_screen(panel, characters)
     for i, c in enumerate(refs, 1):
         look = c.get("appearance") or "a person"
         parts.append(f"Character {i}: {look.rstrip('. ')}.")
-    others = [c for cid, c in characters.items() if cid not in panel.get("characters", [])]
+    others = [c for c in characters.values() if c not in refs]
     action = visual_text(panel.get("action", ""), refs, others)
     if action:
         parts.append(action.rstrip(". ") + ".")
